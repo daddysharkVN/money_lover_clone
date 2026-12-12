@@ -1,0 +1,238 @@
+import 'package:flutter/material.dart';
+import 'package:drift/drift.dart' as drift;
+import 'package:intl/intl.dart';
+import '../main.dart';
+import '../database/app_database.dart';
+import '../services/receipt_ocr_service.dart';
+
+class AddTransactionScreen extends StatefulWidget {
+  const AddTransactionScreen({super.key});
+
+  @override
+  State<AddTransactionScreen> createState() => _AddTransactionScreenState();
+}
+
+class _AddTransactionScreenState extends State<AddTransactionScreen> {
+  String _type = 'expense'; // 'expense', 'income', 'transfer', 'debt', 'loan'
+  final _amountCtrl = TextEditingController();
+  final _noteCtrl = TextEditingController();
+  final _personCtrl = TextEditingController();
+  DateTime _selectedDate = DateTime.now();
+
+  List<Wallet> _wallets = [];
+  List<Category> _categories = [];
+  int? _selectedWalletId;
+  int? _targetWalletId;
+  int? _selectedCategoryId;
+  String? _receiptPath;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRefs();
+  }
+
+  Future<void> _loadRefs() async {
+    final w = await database.select(database.wallets).get();
+    final c = await database.select(database.categories).get();
+    setState(() {
+      _wallets = w;
+      _categories = c;
+      if (w.isNotEmpty) _selectedWalletId = w.first.id;
+      if (w.length > 1) _targetWalletId = w[1].id;
+      _syncDefaultCategory();
+    });
+  }
+
+  void _syncDefaultCategory() {
+    final matching = _categories.where((c) {
+      if (_type == 'debt' || _type == 'loan') return c.type == 'debt_loan';
+      return c.type == _type;
+    }).toList();
+    _selectedCategoryId = matching.isNotEmpty ? matching.first.id : null;
+  }
+
+  Future<void> _scanReceipt() async {
+    final res = await ReceiptOcrService().scanReceipt();
+    if (res.imagePath != null) {
+      setState(() {
+        _receiptPath = res.imagePath;
+        if (res.detectedAmount != null) {
+          _amountCtrl.text = res.detectedAmount!.toStringAsFixed(0);
+        }
+      });
+    }
+  }
+
+  Future<void> _saveTransaction() async {
+    final amount = double.tryParse(_amountCtrl.text.replaceAll(',', ''));
+    if (amount == null || amount <= 0 || _selectedWalletId == null) return;
+
+    await database.into(database.transactions).insert(
+          TransactionsCompanion.insert(
+            walletId: _selectedWalletId!,
+            targetWalletId: drift.Value(_type == 'transfer' ? _targetWalletId : null),
+            categoryId: drift.Value(_selectedCategoryId),
+            type: _type,
+            amount: amount,
+            note: drift.Value(_noteCtrl.text.trim()),
+            personName: drift.Value((_type == 'debt' || _type == 'loan') ? _personCtrl.text.trim() : null),
+            receiptPath: drift.Value(_receiptPath),
+            date: _selectedDate,
+          ),
+        );
+
+    if (mounted) Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filteredCats = _categories.where((c) {
+      if (_type == 'debt' || _type == 'loan') return c.type == 'debt_loan';
+      return c.type == _type;
+    }).toList();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Add Transaction'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.document_scanner_outlined),
+            tooltip: 'Scan Receipt OCR',
+            onPressed: _scanReceipt,
+          ),
+          TextButton(
+            onPressed: _saveTransaction,
+            child: const Text('SAVE', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'expense', label: Text('Expense')),
+              ButtonSegment(value: 'income', label: Text('Income')),
+              ButtonSegment(value: 'transfer', label: Text('Transfer')),
+              ButtonSegment(value: 'debt', label: Text('Debt/Loan')),
+            ],
+            selected: {_type == 'loan' ? 'debt' : _type},
+            onSelectionChanged: (set) {
+              setState(() {
+                _type = set.first;
+                _syncDefaultCategory();
+              });
+            },
+          ),
+          const SizedBox(height: 16),
+
+          TextField(
+            controller: _amountCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Color(0xFF2DB84C)),
+            decoration: const InputDecoration(
+              labelText: 'Amount',
+              border: OutlineInputBorder(),
+              prefixIcon: Icon(Icons.attach_money),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          DropdownButtonFormField<int>(
+            initialValue: _selectedWalletId,
+            decoration: InputDecoration(
+              labelText: _type == 'transfer' ? 'From Wallet' : 'Wallet',
+              border: const OutlineInputBorder(),
+            ),
+            items: _wallets.map((w) => DropdownMenuItem(value: w.id, child: Text('${w.name} (${w.currencyCode})'))).toList(),
+            onChanged: (val) => setState(() => _selectedWalletId = val),
+          ),
+          const SizedBox(height: 16),
+
+          if (_type == 'transfer') ...[
+            DropdownButtonFormField<int>(
+              initialValue: _targetWalletId,
+              decoration: const InputDecoration(labelText: 'To Wallet', border: OutlineInputBorder()),
+              items: _wallets.map((w) => DropdownMenuItem(value: w.id, child: Text('${w.name} (${w.currencyCode})'))).toList(),
+              onChanged: (val) => setState(() => _targetWalletId = val),
+            ),
+            const SizedBox(height: 16),
+          ],
+
+          if (_type == 'debt' || _type == 'loan') ...[
+            Row(
+              children: [
+                ChoiceChip(
+                  label: const Text('I Borrowed (Debt)'),
+                  selected: _type == 'debt',
+                  onSelected: (_) => setState(() => _type = 'debt'),
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: const Text('I Lent (Loan)'),
+                  selected: _type == 'loan',
+                  onSelected: (_) => setState(() => _type = 'loan'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _personCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Person / Contact Name',
+                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.person_outline),
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+
+          if (_type != 'transfer') ...[
+            DropdownButtonFormField<int>(
+              initialValue: _selectedCategoryId,
+              decoration: const InputDecoration(labelText: 'Category', border: OutlineInputBorder()),
+              items: filteredCats.map((c) => DropdownMenuItem(value: c.id, child: Text(c.name))).toList(),
+              onChanged: (val) => setState(() => _selectedCategoryId = val),
+            ),
+            const SizedBox(height: 16),
+          ],
+
+          ListTile(
+            shape: RoundedRectangleBorder(
+              side: BorderSide(color: Colors.grey.shade400),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            leading: const Icon(Icons.calendar_today),
+            title: Text(DateFormat('EEEE, dd MMM yyyy').format(_selectedDate)),
+            onTap: () async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: _selectedDate,
+                firstDate: DateTime(2015),
+                lastDate: DateTime(2035),
+              );
+              if (picked != null) setState(() => _selectedDate = picked);
+            },
+          ),
+          const SizedBox(height: 16),
+
+          TextField(
+            controller: _noteCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Note',
+              border: OutlineInputBorder(),
+              prefixIcon: Icon(Icons.notes),
+            ),
+          ),
+
+          if (_receiptPath != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text('Receipt attached: $_receiptPath', style: const TextStyle(color: Colors.green)),
+            ),
+        ],
+      ),
+    );
+  }
+}
