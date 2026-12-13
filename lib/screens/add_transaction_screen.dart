@@ -109,11 +109,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     }
 
     setState(() => _fetchingRate = true);
-    final rate = await _fxService.convert(
-      amount: 1.0,
-      fromCurrency: src.currencyCode,
-      toCurrency: dst.currencyCode,
-    );
+    final rates = await _fxService.getRates(base: src.currencyCode);
+    final rate = rates[dst.currencyCode] ?? 1.0;
+
     if (!mounted) return;
     setState(() {
       _rateCtrl.text = rate >= 100 ? rate.toStringAsFixed(2) : rate.toStringAsFixed(6);
