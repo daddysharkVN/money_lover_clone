@@ -12,113 +12,97 @@ class ExportService {
   final AppDatabase db;
   ExportService(this.db);
 
-  Future<void> exportToCsv(BuildContext context) async {
+  Future<void> exportCsv(BuildContext context) async {
     final txns = await db.select(db.transactions).get();
     final wallets = await db.select(db.wallets).get();
     final cats = await db.select(db.categories).get();
 
-    final walletMap = {for (final w in wallets) w.id: '${w.name} (${w.currencyCode})'};
+    final walletMap = {for (final w in wallets) w.id: w};
     final catMap = {for (final c in cats) c.id: c.name};
 
-    final buffer = StringBuffer();
-    // UTF-8 BOM for Vietnamese characters in Excel
-    buffer.write('\uFEFF');
-    buffer.writeln('Date,Type,Category,Wallet,Amount,Person,Settled,Note');
+    final sb = StringBuffer();
+    sb.writeln('Date,Type,Category,Wallet,Amount,Currency,Person,Note,Settled');
 
     for (final t in txns) {
+      final w = walletMap[t.walletId];
       final dateStr = DateFormat('yyyy-MM-dd').format(t.date);
-      final catName = _escapeCsv(catMap[t.categoryId] ?? (t.type == 'transfer' ? 'Transfer' : 'Other'));
-      final walletName = _escapeCsv(walletMap[t.walletId] ?? 'Unknown');
-      final person = _escapeCsv(t.personName ?? '');
-      final note = _escapeCsv(t.note ?? '');
-      buffer.writeln('$dateStr,${t.type},$catName,$walletName,${t.amount},$person,${t.isSettled},$note');
+      final catName = (catMap[t.categoryId] ?? '').replaceAll('"', '""');
+      final walletName = (w?.name ?? '').replaceAll('"', '""');
+      final person = (t.personName ?? '').replaceAll('"', '""');
+      final note = (t.note ?? '').replaceAll('"', '""');
+      sb.writeln(
+        '$dateStr,${t.type},"$catName","$walletName",${t.amount},${w?.currencyCode ?? ''},"$person","$note",${t.isSettled}',
+      );
     }
 
     final dir = await getApplicationDocumentsDirectory();
-    final fileName = 'MoneyLover_Report_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.csv';
-    final file = File(p.join(dir.path, fileName));
-    await file.writeAsBytes(utf8.encode(buffer.toString()));
+    final filePath = p.join(dir.path, 'moneylover_report_${DateTime.now().millisecondsSinceEpoch}.csv');
+    final file = File(filePath);
+    // UTF-8 BOM for proper Vietnamese/Chinese rendering in Excel
+    final bytes = [0xEF, 0xBB, 0xBF, ...utf8.encode(sb.toString())];
+    await file.writeAsBytes(bytes, flush: true);
 
-    if (context.mounted) {
-      await _shareOrNotify(context, file);
-    }
+    if (!context.mounted) return;
+    await _shareOrNotify(context, filePath);
   }
 
-  Future<void> exportToExcel(BuildContext context) async {
+  Future<void> exportExcel(BuildContext context) async {
     final txns = await db.select(db.transactions).get();
     final wallets = await db.select(db.wallets).get();
     final cats = await db.select(db.categories).get();
 
-    final walletMap = {for (final w in wallets) w.id: '${w.name} (${w.currencyCode})'};
+    final walletMap = {for (final w in wallets) w.id: w};
     final catMap = {for (final c in cats) c.id: c.name};
 
     final excel = Excel.createExcel();
-    final Sheet txSheet = excel['Transactions'];
-    excel.delete('Sheet1');
+    final sheet = excel['Transactions'];
+    excel.setDefaultSheet('Transactions');
 
-    txSheet.appendRow([
+    sheet.appendRow([
       TextCellValue('Date'),
       TextCellValue('Type'),
       TextCellValue('Category'),
       TextCellValue('Wallet'),
       TextCellValue('Amount'),
+      TextCellValue('Currency'),
       TextCellValue('Person'),
-      TextCellValue('Settled'),
       TextCellValue('Note'),
+      TextCellValue('Settled'),
     ]);
 
-    final Map<String, double> expenseSummary = {};
-
     for (final t in txns) {
-      final catName = catMap[t.categoryId] ?? (t.type == 'transfer' ? 'Transfer' : 'Other');
-      txSheet.appendRow([
+      final w = walletMap[t.walletId];
+      sheet.appendRow([
         TextCellValue(DateFormat('yyyy-MM-dd').format(t.date)),
         TextCellValue(t.type),
-        TextCellValue(catName),
-        TextCellValue(walletMap[t.walletId] ?? 'Unknown'),
+        TextCellValue(catMap[t.categoryId] ?? ''),
+        TextCellValue(w?.name ?? ''),
         DoubleCellValue(t.amount),
+        TextCellValue(w?.currencyCode ?? ''),
         TextCellValue(t.personName ?? ''),
-        TextCellValue(t.isSettled ? 'Yes' : 'No'),
         TextCellValue(t.note ?? ''),
+        TextCellValue(t.isSettled ? 'Yes' : 'No'),
       ]);
-
-      if (t.type == 'expense') {
-        expenseSummary[catName] = (expenseSummary[catName] ?? 0) + t.amount;
-      }
     }
 
-    final Sheet summarySheet = excel['Expense Summary'];
-    summarySheet.appendRow([TextCellValue('Category'), TextCellValue('Total Expense')]);
-    expenseSummary.forEach((cat, total) {
-      summarySheet.appendRow([TextCellValue(cat), DoubleCellValue(total)]);
-    });
-
-    final bytes = excel.save();
-    if (bytes == null) return;
+    final fileBytes = excel.encode();
+    if (fileBytes == null) return;
 
     final dir = await getApplicationDocumentsDirectory();
-    final fileName = 'MoneyLover_Report_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
-    final file = File(p.join(dir.path, fileName));
-    await file.writeAsBytes(bytes);
+    final filePath = p.join(dir.path, 'moneylover_report_${DateTime.now().millisecondsSinceEpoch}.xlsx');
+    final file = File(filePath);
+    await file.writeAsBytes(fileBytes, flush: true);
 
-    if (context.mounted) {
-      await _shareOrNotify(context, file);
-    }
+    if (!context.mounted) return;
+    await _shareOrNotify(context, filePath);
   }
 
-  String _escapeCsv(String input) {
-    if (input.contains(',') || input.contains('"') || input.contains('\n')) {
-      return '"${input.replaceAll('"', '""')}"';
-    }
-    return input;
-  }
-
-  Future<void> _shareOrNotify(BuildContext context, File file) async {
+  Future<void> _shareOrNotify(BuildContext context, String filePath) async {
     if (Platform.isIOS || Platform.isAndroid) {
-      await Share.shareXFiles([XFile(file.path)], text: 'Money Lover Financial Report');
+      await Share.shareXFiles([XFile(filePath)], text: 'Money Lover Financial Report');
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Saved report to: ${file.path}')),
+        SnackBar(content: Text('Saved report to: $filePath')),
       );
     }
   }
