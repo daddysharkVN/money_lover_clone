@@ -3,8 +3,10 @@ import 'package:drift/drift.dart' as drift;
 import 'package:intl/intl.dart';
 import '../main.dart';
 import '../database/app_database.dart';
+import '../l10n/app_localizations.dart';
 import '../services/receipt_ocr_service.dart';
 import '../services/currency_exchange_service.dart';
+import '../services/app_theme_service.dart';
 
 class AddTransactionScreen extends StatefulWidget {
   final Transaction? existingTransaction;
@@ -139,13 +141,13 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     }
   }
 
-  Future<void> _saveTransaction() async {
+  Future<void> _saveTransaction(AppStrings s) async {
     final amount = double.tryParse(_amountCtrl.text.replaceAll(',', ''));
     if (amount == null || amount <= 0 || _selectedWalletId == null) return;
 
     if (_type == 'transfer' && (_targetWalletId == null || _targetWalletId == _selectedWalletId)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select a different destination wallet.')),
+        SnackBar(content: Text(s.t('diff_dest_wallet'))),
       );
       return;
     }
@@ -201,6 +203,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     final filteredCats = _categories.where((c) {
       if (_type == 'debt' || _type == 'loan') return c.type == 'debt_loan';
       return c.type == _type;
@@ -210,212 +213,218 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     final currentRate = double.tryParse(_rateCtrl.text.replaceAll(',', '')) ?? 1.0;
     final convertedPreview = rawAmount * currentRate;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_isEditing ? 'Edit Transaction' : 'Add Transaction'),
-        actions: [
-          if (_isEditing)
+    return ThemedBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          title: Text(_isEditing ? s.t('edit_transaction') : s.t('add_transaction')),
+          actions: [
+            if (_isEditing)
+              IconButton(
+                icon: const Icon(Icons.delete_outline, color: Colors.red),
+                tooltip: s.t('delete'),
+                onPressed: _deleteTransaction,
+              ),
             IconButton(
-              icon: const Icon(Icons.delete_outline, color: Colors.red),
-              tooltip: 'Delete Transaction',
-              onPressed: _deleteTransaction,
+              icon: const Icon(Icons.document_scanner_outlined),
+              tooltip: s.t('scan_receipt'),
+              onPressed: _scanReceipt,
             ),
-          IconButton(
-            icon: const Icon(Icons.document_scanner_outlined),
-            tooltip: 'Scan Receipt OCR',
-            onPressed: _scanReceipt,
-          ),
-          TextButton(
-            onPressed: _saveTransaction,
-            child: const Text('SAVE', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'expense', label: Text('Expense')),
-              ButtonSegment(value: 'income', label: Text('Income')),
-              ButtonSegment(value: 'transfer', label: Text('Transfer')),
-              ButtonSegment(value: 'debt', label: Text('Debt/Loan')),
-            ],
-            selected: {_type == 'loan' ? 'debt' : _type},
-            onSelectionChanged: (set) async {
-              setState(() {
-                _type = set.first;
-                _syncDefaultCategory();
-              });
-              if (_type == 'transfer') {
-                await _updateTransferExchangeRate();
-              }
-            },
-          ),
-          const SizedBox(height: 16),
-
-          // Amount Input
-          TextField(
-            controller: _amountCtrl,
-            onChanged: (_) => setState(() {}),
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Color(0xFF2DB84C)),
-            decoration: InputDecoration(
-              labelText: _sourceWallet != null ? 'Amount (${_sourceWallet!.currencyCode})' : 'Amount',
-              border: const OutlineInputBorder(),
-              prefixIcon: const Icon(Icons.attach_money),
+            TextButton(
+              onPressed: () => _saveTransaction(s),
+              child: Text(s.t('save_upper'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
             ),
-          ),
-          const SizedBox(height: 16),
-
-          // Source Wallet Selector
-          DropdownButtonFormField<int>(
-            initialValue: _selectedWalletId,
-            decoration: InputDecoration(
-              labelText: _type == 'transfer' ? 'From Wallet' : 'Wallet',
-              border: const OutlineInputBorder(),
-            ),
-            items: _wallets.map((w) => DropdownMenuItem(value: w.id, child: Text('${w.name} (${w.currencyCode})'))).toList(),
-            onChanged: (val) async {
-              setState(() => _selectedWalletId = val);
-              if (_type == 'transfer') {
-                await _updateTransferExchangeRate();
-              }
-            },
-          ),
-          const SizedBox(height: 16),
-
-          // Target Wallet & Live FX Rate for Transfers
-          if (_type == 'transfer') ...[
-            DropdownButtonFormField<int>(
-              initialValue: _targetWalletId,
-              decoration: const InputDecoration(labelText: 'To Wallet', border: OutlineInputBorder()),
-              items: _wallets.map((w) => DropdownMenuItem(value: w.id, child: Text('${w.name} (${w.currencyCode})'))).toList(),
-              onChanged: (val) async {
-                setState(() => _targetWalletId = val);
-                await _updateTransferExchangeRate();
+          ],
+        ),
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            SegmentedButton<String>(
+              segments: [
+                ButtonSegment(value: 'expense', label: Text(s.t('expense'))),
+                ButtonSegment(value: 'income', label: Text(s.t('income'))),
+                ButtonSegment(value: 'transfer', label: Text(s.t('transfer'))),
+                ButtonSegment(value: 'debt', label: Text(s.t('debt_loan'))),
+              ],
+              selected: {_type == 'loan' ? 'debt' : _type},
+              onSelectionChanged: (set) async {
+                setState(() {
+                  _type = set.first;
+                  _syncDefaultCategory();
+                });
+                if (_type == 'transfer') {
+                  await _updateTransferExchangeRate();
+                }
               },
             ),
             const SizedBox(height: 16),
-            if (_isCrossCurrencyTransfer) ...[
-              TextField(
-                controller: _rateCtrl,
-                onChanged: (_) => setState(() {}),
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  labelText: 'Exchange Rate (1 ${_sourceWallet!.currencyCode} → ${_destinationWallet!.currencyCode})',
-                  border: const OutlineInputBorder(),
-                  prefixIcon: const Icon(Icons.currency_exchange),
-                  suffixIcon: _fetchingRate
-                      ? const Padding(
-                          padding: EdgeInsets.all(12),
-                          child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
-                        )
-                      : IconButton(
-                          icon: const Icon(Icons.refresh),
-                          tooltip: 'Refresh live FX rate',
-                          onPressed: _updateTransferExchangeRate,
-                        ),
-                ),
+
+            // Amount Input
+            TextField(
+              controller: _amountCtrl,
+              onChanged: (_) => setState(() {}),
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Color(0xFF2DB84C)),
+              decoration: InputDecoration(
+                labelText: _sourceWallet != null
+                    ? '${s.t('amount')} (${_sourceWallet!.currencyCode})'
+                    : s.t('amount'),
+                border: const OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.attach_money),
               ),
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF2DB84C).withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
+            ),
+            const SizedBox(height: 16),
+
+            // Source Wallet Selector
+            DropdownButtonFormField<int>(
+              initialValue: _selectedWalletId,
+              decoration: InputDecoration(
+                labelText: _type == 'transfer' ? s.t('from_wallet') : s.t('wallet'),
+                border: const OutlineInputBorder(),
+              ),
+              items: _wallets.map((w) => DropdownMenuItem(value: w.id, child: Text('${w.name} (${w.currencyCode})'))).toList(),
+              onChanged: (val) async {
+                setState(() => _selectedWalletId = val);
+                if (_type == 'transfer') {
+                  await _updateTransferExchangeRate();
+                }
+              },
+            ),
+            const SizedBox(height: 16),
+
+            // Target Wallet & Live FX Rate for Transfers
+            if (_type == 'transfer') ...[
+              DropdownButtonFormField<int>(
+                initialValue: _targetWalletId,
+                decoration: InputDecoration(labelText: s.t('to_wallet'), border: const OutlineInputBorder()),
+                items: _wallets.map((w) => DropdownMenuItem(value: w.id, child: Text('${w.name} (${w.currencyCode})'))).toList(),
+                onChanged: (val) async {
+                  setState(() => _targetWalletId = val);
+                  await _updateTransferExchangeRate();
+                },
+              ),
+              const SizedBox(height: 16),
+              if (_isCrossCurrencyTransfer) ...[
+                TextField(
+                  controller: _rateCtrl,
+                  onChanged: (_) => setState(() {}),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: '${s.t('exchange_rate')} (1 ${_sourceWallet!.currencyCode} → ${_destinationWallet!.currencyCode})',
+                    border: const OutlineInputBorder(),
+                    prefixIcon: const Icon(Icons.currency_exchange),
+                    suffixIcon: _fetchingRate
+                        ? const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                          )
+                        : IconButton(
+                            icon: const Icon(Icons.refresh),
+                            onPressed: _updateTransferExchangeRate,
+                          ),
+                  ),
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text('Destination receives:', style: TextStyle(fontWeight: FontWeight.w500)),
-                    Text(
-                      '${NumberFormat('#,##0.##', 'en_US').format(convertedPreview)} ${_destinationWallet!.currencyCode}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF2DB84C), fontSize: 16),
-                    ),
-                  ],
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF2DB84C).withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(s.t('destination_receives'), style: const TextStyle(fontWeight: FontWeight.w500)),
+                      Text(
+                        '${NumberFormat('#,##0.##', 'en_US').format(convertedPreview)} ${_destinationWallet!.currencyCode}',
+                        style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF2DB84C), fontSize: 16),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+            ],
+
+            // Debt vs Loan Sub-toggle & Person Name
+            if (_type == 'debt' || _type == 'loan') ...[
+              Row(
+                children: [
+                  ChoiceChip(
+                    label: Text(s.t('i_borrowed')),
+                    selected: _type == 'debt',
+                    onSelected: (_) => setState(() => _type = 'debt'),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text(s.t('i_lent')),
+                    selected: _type == 'loan',
+                    onSelected: (_) => setState(() => _type = 'loan'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _personCtrl,
+                decoration: InputDecoration(
+                  labelText: s.t('person_name'),
+                  border: const OutlineInputBorder(),
+                  prefixIcon: const Icon(Icons.person_outline),
                 ),
               ),
               const SizedBox(height: 16),
             ],
-          ],
 
-          // Debt vs Loan Sub-toggle & Person Name
-          if (_type == 'debt' || _type == 'loan') ...[
-            Row(
-              children: [
-                ChoiceChip(
-                  label: const Text('I Borrowed (Debt)'),
-                  selected: _type == 'debt',
-                  onSelected: (_) => setState(() => _type = 'debt'),
-                ),
-                const SizedBox(width: 8),
-                ChoiceChip(
-                  label: const Text('I Lent (Loan)'),
-                  selected: _type == 'loan',
-                  onSelected: (_) => setState(() => _type = 'loan'),
-                ),
-              ],
+            // Category Picker
+            if (_type != 'transfer') ...[
+              DropdownButtonFormField<int>(
+                initialValue: _selectedCategoryId,
+                decoration: InputDecoration(labelText: s.t('category'), border: const OutlineInputBorder()),
+                items: filteredCats.map((c) => DropdownMenuItem(value: c.id, child: Text(c.name))).toList(),
+                onChanged: (val) => setState(() => _selectedCategoryId = val),
+              ),
+              const SizedBox(height: 16),
+            ],
+
+            // Date Picker
+            ListTile(
+              shape: RoundedRectangleBorder(
+                side: BorderSide(color: Colors.grey.shade400),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              leading: const Icon(Icons.calendar_today),
+              title: Text(
+                DateFormat('EEEE, dd MMM yyyy', appLocaleController.locale.languageCode).format(_selectedDate),
+              ),
+              onTap: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: _selectedDate,
+                  firstDate: DateTime(2015),
+                  lastDate: DateTime(2035),
+                );
+                if (picked != null) setState(() => _selectedDate = picked);
+              },
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
+
+            // Note
             TextField(
-              controller: _personCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Person / Contact Name',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.person_outline),
+              controller: _noteCtrl,
+              decoration: InputDecoration(
+                labelText: s.t('note'),
+                border: const OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.notes),
               ),
             ),
-            const SizedBox(height: 16),
+
+            if (_receiptPath != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text('${s.t('receipt_attached')} $_receiptPath', style: const TextStyle(color: Colors.green)),
+              ),
           ],
-
-          // Category Picker
-          if (_type != 'transfer') ...[
-            DropdownButtonFormField<int>(
-              initialValue: _selectedCategoryId,
-              decoration: const InputDecoration(labelText: 'Category', border: OutlineInputBorder()),
-              items: filteredCats.map((c) => DropdownMenuItem(value: c.id, child: Text(c.name))).toList(),
-              onChanged: (val) => setState(() => _selectedCategoryId = val),
-            ),
-            const SizedBox(height: 16),
-          ],
-
-          // Date Picker
-          ListTile(
-            shape: RoundedRectangleBorder(
-              side: BorderSide(color: Colors.grey.shade400),
-              borderRadius: BorderRadius.circular(4),
-            ),
-            leading: const Icon(Icons.calendar_today),
-            title: Text(DateFormat('EEEE, dd MMM yyyy').format(_selectedDate)),
-            onTap: () async {
-              final picked = await showDatePicker(
-                context: context,
-                initialDate: _selectedDate,
-                firstDate: DateTime(2015),
-                lastDate: DateTime(2035),
-              );
-              if (picked != null) setState(() => _selectedDate = picked);
-            },
-          ),
-          const SizedBox(height: 16),
-
-          // Note
-          TextField(
-            controller: _noteCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Note',
-              border: OutlineInputBorder(),
-              prefixIcon: Icon(Icons.notes),
-            ),
-          ),
-
-          if (_receiptPath != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text('Receipt attached: $_receiptPath', style: const TextStyle(color: Colors.green)),
-            ),
-        ],
+        ),
       ),
     );
   }

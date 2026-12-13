@@ -3,6 +3,8 @@ import 'package:drift/drift.dart' as drift;
 import 'package:intl/intl.dart';
 import '../main.dart';
 import '../database/app_database.dart';
+import '../l10n/app_localizations.dart';
+import '../services/app_theme_service.dart';
 import 'add_transaction_screen.dart';
 
 class TransactionsScreen extends StatefulWidget {
@@ -18,14 +20,20 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final isDarkCard = !appThemeController.hasWallpaper &&
+        appThemeController.backgroundColorHex == 0xFF1E242B;
+    final cardColor = isDarkCard ? const Color(0xFF2A323D) : Colors.white.withValues(alpha: 0.92);
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Transaction History')),
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(title: Text(s.t('tx_history'))),
       body: FutureBuilder<List<Transaction>>(
         future: (database.select(database.transactions)..orderBy([(t) => drift.OrderingTerm.desc(t.date)])).get(),
         builder: (context, snapshot) {
           if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
           final items = snapshot.data!;
-          if (items.isEmpty) return const Center(child: Text('No transactions recorded.'));
+          if (items.isEmpty) return Center(child: Text(s.t('no_tx_recorded')));
 
           return ListView.separated(
             padding: const EdgeInsets.all(12),
@@ -34,6 +42,15 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             itemBuilder: (context, i) {
               final t = items[i];
               final isPositive = t.type == 'income' || t.type == 'debt';
+              final typeLabel = switch (t.type) {
+                'income' => s.t('income'),
+                'expense' => s.t('expense'),
+                'transfer' => s.t('transfer'),
+                'debt' => s.t('i_borrowed'),
+                'loan' => s.t('i_lent'),
+                _ => t.type.toUpperCase(),
+              };
+
               return Dismissible(
                 key: ValueKey(t.id),
                 direction: DismissDirection.endToStart,
@@ -50,7 +67,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                 },
                 child: Card(
                   elevation: 0,
-                  color: Colors.white,
+                  color: cardColor,
                   child: ListTile(
                     onTap: () async {
                       final updated = await Navigator.push<bool>(
@@ -64,16 +81,30 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                         widget.onDataChanged();
                       }
                     },
-                    title: Text(t.note?.isNotEmpty == true ? t.note! : t.type.toUpperCase()),
+                    leading: CircleAvatar(
+                      backgroundColor: (isPositive ? Colors.blue : Colors.red).withValues(alpha: 0.12),
+                      child: Icon(
+                        isPositive ? Icons.arrow_downward : Icons.arrow_upward,
+                        color: isPositive ? Colors.blue : Colors.red,
+                        size: 20,
+                      ),
+                    ),
+                    title: Text(
+                      t.note?.isNotEmpty == true ? t.note! : typeLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
                     subtitle: Text(
                       '${DateFormat('dd/MM/yyyy').format(t.date)}'
-                      '${t.personName != null ? ' • ${t.personName}' : ''}'
-                      ' • Tap to edit',
+                      '${t.personName != null && t.personName!.isNotEmpty ? ' • ${t.personName}' : ''}'
+                      ' • ${s.t('tap_to_edit')}',
                     ),
                     trailing: Text(
                       '${isPositive ? '+' : '-'}${_fmt.format(t.amount)}',
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
+                        fontSize: 15,
                         color: isPositive ? Colors.blue : Colors.red,
                       ),
                     ),

@@ -1,9 +1,10 @@
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:intl/intl.dart';
 import '../main.dart';
 import '../database/app_database.dart';
+import '../l10n/app_localizations.dart';
+import '../services/app_theme_service.dart';
 import '../services/export_service.dart';
 
 class ReportsScreen extends StatefulWidget {
@@ -15,59 +16,43 @@ class ReportsScreen extends StatefulWidget {
 
 class _ReportsScreenState extends State<ReportsScreen> {
   DateTime _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month);
-  String _pieType = 'expense'; // 'expense' or 'income'
-  int _touchedPieIndex = -1;
-  final _fmt = NumberFormat('#,##0.##', 'en_US');
-
-  final List<Color> _palette = const [
-    Color(0xFFFF7043),
-    Color(0xFF42A5F5),
-    Color(0xFFAB47BC),
-    Color(0xFFEC407A),
-    Color(0xFF26A69A),
-    Color(0xFFFFA726),
-    Color(0xFF5C6BC0),
-    Color(0xFF66BB6A),
-  ];
+  String _pieType = 'expense';
+  int _touchedIndex = -1;
+  final _fmt = NumberFormat('#,##0', 'en_US');
 
   void _changeMonth(int delta) {
     setState(() {
       _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month + delta);
-      _touchedPieIndex = -1;
+      _touchedIndex = -1;
     });
   }
 
   Future<Map<String, dynamic>> _loadReportData() async {
     final txns = await database.select(database.transactions).get();
     final cats = await database.select(database.categories).get();
-    final catMap = {for (final c in cats) c.id: c.name};
+    final catMap = {for (final c in cats) c.id: c};
 
     double monthIncome = 0;
     double monthExpense = 0;
     final Map<String, double> categoryTotals = {};
+    final Map<String, Color> categoryColors = {};
 
-    // Filter for selected month
     for (final t in txns) {
       if (t.date.year == _selectedMonth.year && t.date.month == _selectedMonth.month) {
-        if (t.type == 'income') {
-          monthIncome += t.amount;
-        } else if (t.type == 'expense') {
-          monthExpense += t.amount;
-        }
+        if (t.type == 'income') monthIncome += t.amount;
+        if (t.type == 'expense') monthExpense += t.amount;
 
         if (t.type == _pieType) {
-          final name = catMap[t.categoryId] ?? 'Uncategorized';
+          final cat = catMap[t.categoryId];
+          final name = cat?.name ?? 'Other';
           categoryTotals[name] = (categoryTotals[name] ?? 0) + t.amount;
+          categoryColors[name] = cat != null ? Color(cat.colorHex) : Colors.blueGrey;
         }
       }
     }
 
-    // Sort category breakdown descending
-    final sortedCategories = categoryTotals.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-
-    // Build 6-month trend for Bar Chart ending on _selectedMonth
-    final List<Map<String, dynamic>> monthlyTrend = [];
+    // Build 6-month trend ending at _selectedMonth
+    final List<Map<String, dynamic>> trend = [];
     for (int i = 5; i >= 0; i--) {
       final m = DateTime(_selectedMonth.year, _selectedMonth.month - i);
       double inc = 0;
@@ -78,7 +63,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           if (t.type == 'expense') exp += t.amount;
         }
       }
-      monthlyTrend.add({
+      trend.add({
         'label': DateFormat('MMM').format(m),
         'income': inc,
         'expense': exp,
@@ -88,50 +73,39 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return {
       'monthIncome': monthIncome,
       'monthExpense': monthExpense,
-      'netCashFlow': monthIncome - monthExpense,
-      'sortedCategories': sortedCategories,
-      'monthlyTrend': monthlyTrend,
+      'netFlow': monthIncome - monthExpense,
+      'categoryTotals': categoryTotals,
+      'categoryColors': categoryColors,
+      'trend': trend,
     };
   }
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final isDarkCard = !appThemeController.hasWallpaper &&
+        appThemeController.backgroundColorHex == 0xFF1E242B;
+    final cardColor = isDarkCard ? const Color(0xFF2A323D) : Colors.white.withValues(alpha: 0.92);
+    final fallbackColors = [Colors.orange, Colors.blue, Colors.purple, Colors.pink, Colors.teal, Colors.amber];
+
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        title: const Text('Financial Reports', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(s.t('reports_title')),
         actions: [
           PopupMenuButton<String>(
             icon: const Icon(Icons.ios_share_rounded),
-            tooltip: 'Export Report',
             onSelected: (format) async {
               final exporter = ExportService(database);
               if (format == 'csv') {
-                await exporter.exportToCsv(context);
+                await exporter.exportCsv(context);
               } else if (format == 'excel') {
-                await exporter.exportToExcel(context);
+                await exporter.exportExcel(context);
               }
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: 'csv',
-                child: Row(
-                  children: [
-                    Icon(Icons.description_outlined, size: 20),
-                    SizedBox(width: 8),
-                    Text('Export to CSV'),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'excel',
-                child: Row(
-                  children: [
-                    Icon(Icons.table_chart_outlined, size: 20, color: Color(0xFF2DB84C)),
-                    SizedBox(width: 8),
-                    Text('Export to Excel (.xlsx)'),
-                  ],
-                ),
-              ),
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'csv', child: Text(s.t('export_csv'))),
+              PopupMenuItem(value: 'excel', child: Text(s.t('export_excel'))),
             ],
           ),
         ],
@@ -139,26 +113,32 @@ class _ReportsScreenState extends State<ReportsScreen> {
       body: FutureBuilder<Map<String, dynamic>>(
         future: _loadReportData(),
         builder: (context, snapshot) {
-          if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-
+          if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
           final data = snapshot.data!;
-          final monthIncome = data['monthIncome'] as double;
-          final monthExpense = data['monthExpense'] as double;
-          final netCashFlow = data['netCashFlow'] as double;
-          final sortedCategories = data['sortedCategories'] as List<MapEntry<String, double>>;
-          final monthlyTrend = data['monthlyTrend'] as List<Map<String, dynamic>>;
+          final double monthIncome = data['monthIncome'];
+          final double monthExpense = data['monthExpense'];
+          final double netFlow = data['netFlow'];
+          final Map<String, double> categoryTotals = data['categoryTotals'];
+          final Map<String, Color> categoryColors = data['categoryColors'];
+          final List<Map<String, dynamic>> trend = data['trend'];
 
-          final pieTotal = sortedCategories.fold<double>(0, (sum, e) => sum + e.value);
+          final entries = categoryTotals.entries.toList()
+            ..sort((a, b) => b.value.compareTo(a.value));
+          final pieTotal = entries.fold<double>(0, (sum, e) => sum + e.value);
+
+          double maxBarY = 10;
+          for (final item in trend) {
+            if ((item['income'] as double) > maxBarY) maxBarY = item['income'];
+            if ((item['expense'] as double) > maxBarY) maxBarY = item['expense'];
+          }
 
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              // Month Selector Bar
+              // Month Selector
               Card(
                 elevation: 0,
-                color: Colors.white,
+                color: cardColor,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   child: Row(
@@ -169,8 +149,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         onPressed: () => _changeMonth(-1),
                       ),
                       Text(
-                        DateFormat('MMMM yyyy').format(_selectedMonth),
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        DateFormat('MMMM yyyy', appLocaleController.locale.languageCode).format(_selectedMonth),
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                       ),
                       IconButton(
                         icon: const Icon(Icons.chevron_right),
@@ -182,29 +162,25 @@ class _ReportsScreenState extends State<ReportsScreen> {
               ),
               const SizedBox(height: 12),
 
-              // 3-Column Cash Flow Summary Card
+              // 3-Column Cash Flow Summary
               Card(
                 elevation: 0,
-                color: Colors.white,
+                color: cardColor,
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: Row(
                     children: [
                       Expanded(
-                        child: _summaryStat('Total Income', _fmt.format(monthIncome), Colors.blue),
+                        child: _metricColumn(s.t('total_income'), monthIncome, Colors.blue),
                       ),
-                      Container(width: 1, height: 36, color: Colors.grey.shade200),
-                      const SizedBox(width: 12),
                       Expanded(
-                        child: _summaryStat('Total Expense', _fmt.format(monthExpense), Colors.red),
+                        child: _metricColumn(s.t('total_expense'), monthExpense, Colors.red),
                       ),
-                      Container(width: 1, height: 36, color: Colors.grey.shade200),
-                      const SizedBox(width: 12),
                       Expanded(
-                        child: _summaryStat(
-                          'Net Flow',
-                          '${netCashFlow >= 0 ? '+' : ''}${_fmt.format(netCashFlow)}',
-                          netCashFlow >= 0 ? const Color(0xFF2DB84C) : Colors.red,
+                        child: _metricColumn(
+                          s.t('net_flow'),
+                          netFlow,
+                          netFlow >= 0 ? const Color(0xFF2DB84C) : Colors.orange,
                         ),
                       ),
                     ],
@@ -213,47 +189,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
               ),
               const SizedBox(height: 16),
 
-              // Section 1: Bar Chart (6-Month Income vs Expense)
+              // 6-Month Bar Chart
               Card(
                 elevation: 0,
-                color: Colors.white,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Income vs. Expense (6-Month Trend)',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Monthly comparison leading up to ${DateFormat('MMM yyyy').format(_selectedMonth)}',
-                        style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          _legendDot(Colors.blue, 'Income'),
-                          const SizedBox(width: 16),
-                          _legendDot(Colors.redAccent, 'Expense'),
-                        ],
-                      ),
-                      const SizedBox(height: 20),
-                      SizedBox(
-                        height: 210,
-                        child: _buildBarChart(monthlyTrend),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              // Section 2: Circle Chart (Category Breakdown)
-              Card(
-                elevation: 0,
-                color: Colors.white,
+                color: cardColor,
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: Column(
@@ -262,39 +201,104 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text(
-                            'Category Breakdown',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          Text(s.t('six_month_trend'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                          Row(
+                            children: [
+                              _legendDot(Colors.blue, s.t('income')),
+                              const SizedBox(width: 10),
+                              _legendDot(Colors.red, s.t('expense')),
+                            ],
                           ),
-                          SegmentedButton<String>(
-                            style: const ButtonStyle(
-                              visualDensity: VisualDensity.compact,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ],
+                      ),
+                      const SizedBox(height: 20),
+                      SizedBox(
+                        height: 190,
+                        child: BarChart(
+                          BarChartData(
+                            maxY: maxBarY * 1.2,
+                            gridData: const FlGridData(show: true, drawVerticalLine: false),
+                            borderData: FlBorderData(show: false),
+                            titlesData: FlTitlesData(
+                              topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                              rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                              leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                              bottomTitles: AxisTitles(
+                                sideTitles: SideTitles(
+                                  showTitles: true,
+                                  getTitlesWidget: (value, meta) {
+                                    final idx = value.toInt();
+                                    if (idx < 0 || idx >= trend.length) return const SizedBox.shrink();
+                                    return Padding(
+                                      padding: const EdgeInsets.only(top: 6),
+                                      child: Text(trend[idx]['label'], style: const TextStyle(fontSize: 11)),
+                                    );
+                                  },
+                                ),
+                              ),
                             ),
-                            segments: const [
-                              ButtonSegment(value: 'expense', label: Text('Expense')),
-                              ButtonSegment(value: 'income', label: Text('Income')),
+                            barGroups: List.generate(trend.length, (i) {
+                              return BarChartGroupData(
+                                x: i,
+                                barsSpace: 4,
+                                barRods: [
+                                  BarChartRodData(
+                                    toY: trend[i]['income'],
+                                    color: Colors.blue,
+                                    width: 10,
+                                    borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+                                  ),
+                                  BarChartRodData(
+                                    toY: trend[i]['expense'],
+                                    color: Colors.red,
+                                    width: 10,
+                                    borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+                                  ),
+                                ],
+                              );
+                            }),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // Category Circle (Donut) Chart
+              Card(
+                elevation: 0,
+                color: cardColor,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(s.t('category_breakdown'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                          SegmentedButton<String>(
+                            segments: [
+                              ButtonSegment(value: 'expense', label: Text(s.t('expense'), style: const TextStyle(fontSize: 12))),
+                              ButtonSegment(value: 'income', label: Text(s.t('income'), style: const TextStyle(fontSize: 12))),
                             ],
                             selected: {_pieType},
-                            onSelectionChanged: (sel) {
+                            onSelectionChanged: (val) {
                               setState(() {
-                                _pieType = sel.first;
-                                _touchedPieIndex = -1;
+                                _pieType = val.first;
+                                _touchedIndex = -1;
                               });
                             },
                           ),
                         ],
                       ),
                       const SizedBox(height: 16),
-                      if (sortedCategories.isEmpty)
+                      if (entries.isEmpty)
                         Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 36),
-                          child: Center(
-                            child: Text(
-                              'No $_pieType records for ${DateFormat('MMMM yyyy').format(_selectedMonth)}.',
-                              style: TextStyle(color: Colors.grey.shade600),
-                            ),
-                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 32),
+                          child: Center(child: Text(s.t('no_data_period'))),
                         )
                       else ...[
                         SizedBox(
@@ -310,26 +314,26 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                         if (!event.isInterestedForInteractions ||
                                             response == null ||
                                             response.touchedSection == null) {
-                                          _touchedPieIndex = -1;
+                                          _touchedIndex = -1;
                                           return;
                                         }
-                                        _touchedPieIndex = response.touchedSection!.touchedSectionIndex;
+                                        _touchedIndex = response.touchedSection!.touchedSectionIndex;
                                       });
                                     },
                                   ),
                                   sectionsSpace: 2,
-                                  centerSpaceRadius: 52,
-                                  sections: List.generate(sortedCategories.length, (i) {
-                                    final isTouched = i == _touchedPieIndex;
-                                    final entry = sortedCategories[i];
-                                    final pct = pieTotal > 0 ? (entry.value / pieTotal) * 100 : 0.0;
+                                  centerSpaceRadius: 54,
+                                  sections: List.generate(entries.length, (i) {
+                                    final isTouched = i == _touchedIndex;
+                                    final color = categoryColors[entries[i].key] ?? fallbackColors[i % fallbackColors.length];
+                                    final pct = pieTotal > 0 ? (entries[i].value / pieTotal) * 100 : 0;
                                     return PieChartSectionData(
-                                      color: _palette[i % _palette.length],
-                                      value: entry.value,
-                                      title: pct >= 7 ? '${pct.toStringAsFixed(0)}%' : '',
+                                      color: color,
+                                      value: entries[i].value,
+                                      title: pct >= 8 ? '${pct.toStringAsFixed(0)}%' : '',
                                       radius: isTouched ? 64 : 54,
                                       titleStyle: const TextStyle(
-                                        fontSize: 12,
+                                        fontSize: 11,
                                         fontWeight: FontWeight.bold,
                                         color: Colors.white,
                                       ),
@@ -341,57 +345,46 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text(
-                                    _pieType == 'expense' ? 'Total Spent' : 'Total Earned',
-                                    style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                                    _pieType == 'expense' ? s.t('total_expense') : s.t('total_income'),
+                                    style: const TextStyle(fontSize: 11, color: Colors.grey),
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
                                     _fmt.format(pieTotal),
-                                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                                   ),
                                 ],
                               ),
                             ],
                           ),
                         ),
-                        const Divider(height: 24),
-                        // Organized Category Breakdown Table
-                        ...List.generate(sortedCategories.length, (i) {
-                          final entry = sortedCategories[i];
-                          final color = _palette[i % _palette.length];
-                          final pct = pieTotal > 0 ? (entry.value / pieTotal) * 100 : 0.0;
-
+                        const Divider(),
+                        ...List.generate(entries.length, (i) {
+                          final item = entries[i];
+                          final color = categoryColors[item.key] ?? fallbackColors[i % fallbackColors.length];
+                          final pct = pieTotal > 0 ? (item.value / pieTotal) * 100 : 0;
                           return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            padding: const EdgeInsets.symmetric(vertical: 6),
                             child: Row(
                               children: [
-                                Container(
-                                  width: 12,
-                                  height: 12,
-                                  decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                                ),
-                                const SizedBox(width: 12),
+                                CircleAvatar(backgroundColor: color, radius: 7),
+                                const SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
-                                    entry.key,
-                                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+                                    item.key,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontWeight: FontWeight.w500),
                                   ),
                                 ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: Colors.grey.shade100,
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: Text(
-                                    '${pct.toStringAsFixed(1)}%',
-                                    style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-                                  ),
+                                Text(
+                                  '${pct.toStringAsFixed(1)}%',
+                                  style: const TextStyle(color: Colors.grey, fontSize: 12),
                                 ),
                                 const SizedBox(width: 12),
                                 Text(
-                                  _fmt.format(entry.value),
-                                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                                  _fmt.format(item.value),
+                                  style: const TextStyle(fontWeight: FontWeight.bold),
                                 ),
                               ],
                             ),
@@ -409,92 +402,22 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 
-  Widget _buildBarChart(List<Map<String, dynamic>> monthlyTrend) {
-    double maxVal = 0;
-    for (final m in monthlyTrend) {
-      maxVal = math.max(maxVal, math.max(m['income'] as double, m['expense'] as double));
-    }
-    final topY = maxVal == 0 ? 100.0 : maxVal * 1.2;
-
-    return BarChart(
-      BarChartData(
-        maxY: topY,
-        gridData: FlGridData(
-          show: true,
-          drawVerticalLine: false,
-          horizontalInterval: topY / 4,
-          getDrawingHorizontalLine: (_) => FlLine(color: Colors.grey.shade200, strokeWidth: 1),
-        ),
-        borderData: FlBorderData(show: false),
-        titlesData: FlTitlesData(
-          topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-          rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-          leftTitles: AxisTitles(
-            sideTitles: SideTitles(
-              showTitles: true,
-              reservedSize: 46,
-              getTitlesWidget: (value, meta) {
-                if (value == 0) return const SizedBox.shrink();
-                return Text(
-                  NumberFormat.compact().format(value),
-                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
-                );
-              },
-            ),
-          ),
-          bottomTitles: AxisTitles(
-            sideTitles: SideTitles(
-              showTitles: true,
-              getTitlesWidget: (value, meta) {
-                final idx = value.toInt();
-                if (idx < 0 || idx >= monthlyTrend.length) return const SizedBox.shrink();
-                return Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    monthlyTrend[idx]['label'] as String,
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.grey.shade700),
-                  ),
-                );
-              },
-            ),
-          ),
-        ),
-        barGroups: List.generate(monthlyTrend.length, (i) {
-          final inc = monthlyTrend[i]['income'] as double;
-          final exp = monthlyTrend[i]['expense'] as double;
-          return BarChartGroupData(
-            x: i,
-            barsSpace: 4,
-            barRods: [
-              BarChartRodData(
-                toY: inc,
-                color: Colors.blue,
-                width: 10,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
-              ),
-              BarChartRodData(
-                toY: exp,
-                color: Colors.redAccent,
-                width: 10,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
-              ),
-            ],
-          );
-        }),
-      ),
-    );
-  }
-
-  Widget _summaryStat(String label, String value, Color color) {
+  Widget _metricColumn(String label, double value, Color color) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 12, color: Colors.grey),
+        ),
         const SizedBox(height: 4),
         Text(
-          value,
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: color),
+          _fmt.format(value),
+          maxLines: 1,
           overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: color),
         ),
       ],
     );
@@ -504,13 +427,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 6),
-        Text(label, style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
+        CircleAvatar(backgroundColor: color, radius: 5),
+        const SizedBox(width: 4),
+        Text(label, style: const TextStyle(fontSize: 11)),
       ],
     );
   }

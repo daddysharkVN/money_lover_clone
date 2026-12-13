@@ -1,42 +1,350 @@
-import 'dart:io';
-import 'package:flutter/services.dart';
-import 'package:local_auth/local_auth.dart';
+import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class AppLockService {
-  static const String _prefKey = 'biometric_lock_enabled';
-  final LocalAuthentication _auth = LocalAuthentication();
+class AppLocaleController extends ChangeNotifier {
+  static const String _prefKey = 'selected_language_code';
+  static const List<Locale> supportedLocales = [
+    Locale('en'),
+    Locale('vi'),
+    Locale('zh'),
+  ];
 
-  Future<bool> isLockEnabled() async {
+  Locale _locale = const Locale('en');
+  Locale get locale => _locale;
+
+  Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(_prefKey) ?? false;
+    final code = prefs.getString(_prefKey);
+    if (code != null && ['en', 'vi', 'zh'].contains(code)) {
+      _locale = Locale(code);
+      notifyListeners();
+    }
   }
 
-  Future<void> setLockEnabled(bool enabled) async {
+  Future<void> setLocale(String languageCode) async {
+    if (!['en', 'vi', 'zh'].contains(languageCode)) return;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_prefKey, enabled);
-  }
-
-  Future<bool> authenticate() async {
-    if (!Platform.isIOS && !Platform.isAndroid) {
-      return true;
-    }
-
-    try {
-      final canCheck = await _auth.canCheckBiometrics;
-      final isSupported = await _auth.isDeviceSupported();
-      if (!canCheck && !isSupported) {
-        return true;
-      }
-
-      return await _auth.authenticate(
-        localizedReason: 'Unlock Money Lover Clone to access your finances',
-        persistAcrossBackgrounding: true,
-        biometricOnly: false,
-      );
-    } on PlatformException {
-      return false;
-    }
+    await prefs.setString(_prefKey, languageCode);
+    _locale = Locale(languageCode);
+    notifyListeners();
   }
 }
 
+final AppLocaleController appLocaleController = AppLocaleController();
+
+class AppStrings {
+  final Locale locale;
+  AppStrings(this.locale);
+
+  static AppStrings of(BuildContext context) {
+    return Localizations.of<AppStrings>(context, AppStrings) ?? AppStrings(appLocaleController.locale);
+  }
+
+  static const LocalizationsDelegate<AppStrings> delegate = _AppStringsDelegate();
+
+  static const Map<String, Map<String, String>> _localizedValues = {
+    'en': {
+      'app_title': 'Money Lover Clone',
+      'nav_home': 'Home',
+      'nav_transactions': 'Transactions',
+      'nav_reports': 'Reports',
+      'nav_planning': 'Planning',
+      'consolidated_net_worth': 'Consolidated Net Worth',
+      'all_wallets_converted': 'All wallets converted to',
+      'my_wallets': 'My Wallets',
+      'add_wallet': '+ Add Wallet',
+      'new_wallet': 'New Wallet',
+      'wallet_name': 'Wallet Name',
+      'initial_balance': 'Initial Balance',
+      'currency': 'Currency',
+      'cancel': 'Cancel',
+      'save': 'Save',
+      'save_upper': 'SAVE',
+      'this_month_overview': 'This Month Overview',
+      'income': 'Income',
+      'expense': 'Expense',
+      'transfer': 'Transfer',
+      'debt_loan': 'Debt/Loan',
+      'recent_transactions': 'Recent Transactions',
+      'no_transactions_yet': 'No transactions yet. Tap + to add one!',
+      'tap_to_edit': 'Tap to edit',
+      'tap_for_options': 'Tap for options',
+      'add_cash_topup': 'Add Cash / Top Up',
+      'remove_wallet': 'Remove Wallet',
+      'record_as_income': 'Record as Income transaction',
+      'uncheck_initial_bal': 'Uncheck to adjust initial balance directly',
+      'add_cash_btn': 'Add Cash',
+      'delete': 'Delete',
+      'keep_one_wallet': 'You must keep at least one wallet.',
+      'delete_wallet_confirm': 'This will permanently delete this wallet along with its transactions, budgets, and recurring rules.',
+      'sync_icloud': 'Sync to iCloud',
+      'db_synced': 'Database synced (iOS iCloud / Local ready)',
+      'security_icloud': 'Security & iCloud Settings',
+      'biometric_lock': 'Face ID / Touch ID App Lock',
+      'biometric_sub': 'Require authentication when opening the app',
+      'backup_now': 'Backup Now to iCloud',
+      'icloud_triggered': 'iCloud backup triggered',
+      'app_theme': 'App Theme & Background',
+      'bg_color': 'Background Color',
+      'bg_picture': 'Custom Wallpaper',
+      'choose_from_gallery': 'Choose Picture from Device',
+      'reset_default': 'Reset Default',
+      'tx_history': 'Transaction History',
+      'no_tx_recorded': 'No transactions recorded.',
+      'add_transaction': 'Add Transaction',
+      'edit_transaction': 'Edit Transaction',
+      'amount': 'Amount',
+      'wallet': 'Wallet',
+      'from_wallet': 'From Wallet',
+      'to_wallet': 'To Wallet',
+      'exchange_rate': 'Exchange Rate',
+      'destination_receives': 'Destination receives:',
+      'diff_dest_wallet': 'Please select a different destination wallet.',
+      'i_borrowed': 'I Borrowed (Debt)',
+      'i_lent': 'I Lent (Loan)',
+      'person_name': 'Person / Contact Name',
+      'category': 'Category',
+      'note': 'Note',
+      'receipt_attached': 'Receipt attached:',
+      'scan_receipt': 'Scan Receipt OCR',
+      'reports_title': 'Financial Reports',
+      'export_csv': 'Export to CSV',
+      'export_excel': 'Export to Excel (.xlsx)',
+      'total_income': 'Total Income',
+      'total_expense': 'Total Expense',
+      'net_flow': 'Net Flow',
+      'six_month_trend': '6-Month Income vs Expense',
+      'category_breakdown': 'Category Breakdown',
+      'no_data_period': 'No data for this period.',
+      'planning_title': 'Planning',
+      'budgets_tab': 'Budgets',
+      'debts_loans_tab': 'Debts & Loans',
+      'total_limit': 'Total Limit',
+      'total_spent': 'Total Spent',
+      'remaining': 'Remaining',
+      'add_budget': 'Add Budget',
+      'edit_budget': 'Edit Budget',
+      'limit_amount': 'Limit Amount',
+      'all_wallets': 'All Wallets',
+      'no_budgets': 'No budgets set yet. Tap + Add Budget.',
+      'over_budget': 'Over Budget',
+      'spent_label': 'Spent',
+      'i_owe': 'I Owe (Payable)',
+      'owed_to_me': 'Owed to Me (Receivable)',
+      'unpaid': 'Unpaid',
+      'settled': 'Settled',
+      'all': 'All',
+      'repay_debt': 'Repay Debt',
+      'mark_collected': 'Mark Collected',
+      'no_debts_loans': 'No debt or loan records found.',
+    },
+    'vi': {
+      'app_title': 'Quản Lý Chi Tiêu',
+      'nav_home': 'Tổng quan',
+      'nav_transactions': 'Sổ giao dịch',
+      'nav_reports': 'Báo cáo',
+      'nav_planning': 'Lập kế hoạch',
+      'consolidated_net_worth': 'Tổng tài sản quy đổi',
+      'all_wallets_converted': 'Tất cả ví được quy đổi sang',
+      'my_wallets': 'Ví của tôi',
+      'add_wallet': '+ Thêm ví',
+      'new_wallet': 'Tạo ví mới',
+      'wallet_name': 'Tên ví',
+      'initial_balance': 'Số dư ban đầu',
+      'currency': 'Đơn vị tiền tệ',
+      'cancel': 'Hủy',
+      'save': 'Lưu',
+      'save_upper': 'LƯU',
+      'this_month_overview': 'Tình hình tháng này',
+      'income': 'Thu nhập',
+      'expense': 'Chi tiêu',
+      'transfer': 'Chuyển khoản',
+      'debt_loan': 'Vay / Cho vay',
+      'recent_transactions': 'Giao dịch gần đây',
+      'no_transactions_yet': 'Chưa có giao dịch. Nhấn + để thêm!',
+      'tap_to_edit': 'Chạm để sửa',
+      'tap_for_options': 'Chạm để tùy chọn',
+      'add_cash_topup': 'Nạp thêm tiền vào ví',
+      'remove_wallet': 'Xóa ví',
+      'record_as_income': 'Ghi nhận là giao dịch Thu nhập',
+      'uncheck_initial_bal': 'Bỏ chọn để cộng thẳng vào số dư ban đầu',
+      'add_cash_btn': 'Nạp tiền',
+      'delete': 'Xóa',
+      'keep_one_wallet': 'Bạn cần giữ lại ít nhất một ví.',
+      'delete_wallet_confirm': 'Thao tác này sẽ xóa vĩnh viễn ví cùng toàn bộ giao dịch, ngân sách và lịch định kỳ của ví.',
+      'sync_icloud': 'Đồng bộ iCloud',
+      'db_synced': 'Đã đồng bộ dữ liệu (iCloud / Máy cục bộ)',
+      'security_icloud': 'Bảo mật & Đồng bộ iCloud',
+      'biometric_lock': 'Khóa ứng dụng Face ID / Touch ID',
+      'biometric_sub': 'Yêu cầu xác thực khi mở ứng dụng',
+      'backup_now': 'Sao lưu ngay lên iCloud',
+      'icloud_triggered': 'Đã kích hoạt sao lưu iCloud',
+      'app_theme': 'Giao diện & Hình nền',
+      'bg_color': 'Màu nền ứng dụng',
+      'bg_picture': 'Hình nền từ thiết bị',
+      'choose_from_gallery': 'Chọn ảnh từ thư viện máy',
+      'reset_default': 'Mặc định',
+      'tx_history': 'Lịch sử giao dịch',
+      'no_tx_recorded': 'Chưa có giao dịch nào.',
+      'add_transaction': 'Thêm giao dịch',
+      'edit_transaction': 'Sửa giao dịch',
+      'amount': 'Số tiền',
+      'wallet': 'Ví',
+      'from_wallet': 'Từ ví',
+      'to_wallet': 'Đến ví',
+      'exchange_rate': 'Tỷ giá quy đổi',
+      'destination_receives': 'Ví nhận được:',
+      'diff_dest_wallet': 'Vui lòng chọn ví nhận khác với ví chuyển.',
+      'i_borrowed': 'Đi vay (Nợ)',
+      'i_lent': 'Cho vay',
+      'person_name': 'Tên người liên quan',
+      'category': 'Hạng mục',
+      'note': 'Ghi chú',
+      'receipt_attached': 'Đã đính kèm hóa đơn:',
+      'scan_receipt': 'Quét hóa đơn OCR',
+      'reports_title': 'Báo cáo tài chính',
+      'export_csv': 'Xuất file CSV',
+      'export_excel': 'Xuất file Excel (.xlsx)',
+      'total_income': 'Tổng thu',
+      'total_expense': 'Tổng chi',
+      'net_flow': 'Chênh lệch',
+      'six_month_trend': 'Thu & Chi 6 tháng gần nhất',
+      'category_breakdown': 'Cơ cấu theo hạng mục',
+      'no_data_period': 'Không có dữ liệu trong kỳ này.',
+      'planning_title': 'Lập kế hoạch',
+      'budgets_tab': 'Ngân sách',
+      'debts_loans_tab': 'Sổ nợ & Cho vay',
+      'total_limit': 'Tổng hạn mức',
+      'total_spent': 'Đã chi',
+      'remaining': 'Còn lại',
+      'add_budget': 'Thêm ngân sách',
+      'edit_budget': 'Sửa ngân sách',
+      'limit_amount': 'Số tiền giới hạn',
+      'all_wallets': 'Tất cả ví',
+      'no_budgets': 'Chưa có ngân sách. Nhấn + Thêm ngân sách.',
+      'over_budget': 'Vượt ngân sách',
+      'spent_label': 'Đã chi',
+      'i_owe': 'Tôi đi vay (Phải trả)',
+      'owed_to_me': 'Cho vay (Phải thu)',
+      'unpaid': 'Chưa thanh toán',
+      'settled': 'Đã tất toán',
+      'all': 'Tất cả',
+      'repay_debt': 'Trả nợ',
+      'mark_collected': 'Đã thu nợ',
+      'no_debts_loans': 'Không có khoản vay hoặc cho vay nào.',
+    },
+    'zh': {
+      'app_title': '记账管家',
+      'nav_home': '首页',
+      'nav_transactions': '明细',
+      'nav_reports': '报表',
+      'nav_planning': '规划',
+      'consolidated_net_worth': '折合总资产',
+      'all_wallets_converted': '所有账户已折算为',
+      'my_wallets': '我的钱包',
+      'add_wallet': '+ 添加钱包',
+      'new_wallet': '新建钱包',
+      'wallet_name': '钱包名称',
+      'initial_balance': '初始余额',
+      'currency': '币种',
+      'cancel': '取消',
+      'save': '保存',
+      'save_upper': '保存',
+      'this_month_overview': '本月收支概览',
+      'income': '收入',
+      'expense': '支出',
+      'transfer': '转账',
+      'debt_loan': '借贷',
+      'recent_transactions': '最近交易',
+      'no_transactions_yet': '暂无交易记录，点击 + 添加！',
+      'tap_to_edit': '点击编辑',
+      'tap_for_options': '点击查看选项',
+      'add_cash_topup': '钱包充值 / 加钱',
+      'remove_wallet': '删除钱包',
+      'record_as_income': '记为一笔收入交易',
+      'uncheck_initial_bal': '取消勾选则直接增加初始余额',
+      'add_cash_btn': '确认充值',
+      'delete': '删除',
+      'keep_one_wallet': '请至少保留一个钱包。',
+      'delete_wallet_confirm': '此操作将永久删除该钱包及其所有交易、预算和周期规则。',
+      'sync_icloud': '同步到 iCloud',
+      'db_synced': '数据库已同步 (iCloud / 本地)',
+      'security_icloud': '安全与 iCloud 设置',
+      'biometric_lock': 'Face ID / Touch ID 应用锁',
+      'biometric_sub': '打开应用时需要身份验证',
+      'backup_now': '立即备份到 iCloud',
+      'icloud_triggered': '已触发 iCloud 备份',
+      'app_theme': '主题与背景设置',
+      'bg_color': '背景颜色',
+      'bg_picture': '自定义壁纸',
+      'choose_from_gallery': '从手机相册选择图片',
+      'reset_default': '恢复默认',
+      'tx_history': '交易历史',
+      'no_tx_recorded': '暂无交易记录。',
+      'add_transaction': '记一笔',
+      'edit_transaction': '编辑交易',
+      'amount': '金额',
+      'wallet': '钱包',
+      'from_wallet': '转出钱包',
+      'to_wallet': '转入钱包',
+      'exchange_rate': '汇率',
+      'destination_receives': '对方账户实收：',
+      'diff_dest_wallet': '请选择不同的转入钱包。',
+      'i_borrowed': '借入 (欠款)',
+      'i_lent': '借出 (应收)',
+      'person_name': '联系人姓名',
+      'category': '分类',
+      'note': '备注',
+      'receipt_attached': '已附小票：',
+      'scan_receipt': 'OCR 识别小票',
+      'reports_title': '财务报表',
+      'export_csv': '导出为 CSV',
+      'export_excel': '导出为 Excel (.xlsx)',
+      'total_income': '总收入',
+      'total_expense': '总支出',
+      'net_flow': '净结余',
+      'six_month_trend': '近6个月收支趋势',
+      'category_breakdown': '分类占比',
+      'no_data_period': '该时段暂无数据。',
+      'planning_title': '财务规划',
+      'budgets_tab': '预算',
+      'debts_loans_tab': '借贷管理',
+      'total_limit': '总预算',
+      'total_spent': '已支出',
+      'remaining': '剩余可用',
+      'add_budget': '添加预算',
+      'edit_budget': '编辑预算',
+      'limit_amount': '预算金额',
+      'all_wallets': '全部钱包',
+      'no_budgets': '暂未设置预算，点击 + 添加预算。',
+      'over_budget': '已超支',
+      'spent_label': '已花',
+      'i_owe': '我借入的 (待还)',
+      'owed_to_me': '我借出的 (待收)',
+      'unpaid': '未结清',
+      'settled': '已结清',
+      'all': '全部',
+      'repay_debt': '去还款',
+      'mark_collected': '确认收款',
+      'no_debts_loans': '暂无借贷记录。',
+    },
+  };
+
+  String t(String key) {
+    final lang = _localizedValues[locale.languageCode] ?? _localizedValues['en']!;
+    return lang[key] ?? _localizedValues['en']![key] ?? key;
+  }
+}
+
+class _AppStringsDelegate extends LocalizationsDelegate<AppStrings> {
+  const _AppStringsDelegate();
+
+  @override
+  bool isSupported(Locale locale) => ['en', 'vi', 'zh'].contains(locale.languageCode);
+
+  @override
+  Future<AppStrings> load(Locale locale) async => AppStrings(locale);
+
+  @override
+  bool shouldReload(_AppStringsDelegate old) => false;
+}

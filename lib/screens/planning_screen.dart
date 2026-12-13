@@ -3,6 +3,8 @@ import 'package:drift/drift.dart' as drift;
 import 'package:intl/intl.dart';
 import '../main.dart';
 import '../database/app_database.dart';
+import '../l10n/app_localizations.dart';
+import '../services/app_theme_service.dart';
 import '../services/financial_engine_service.dart';
 import 'add_transaction_screen.dart';
 
@@ -16,7 +18,8 @@ class PlanningScreen extends StatefulWidget {
 
 class _PlanningScreenState extends State<PlanningScreen> with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  final _fmt = NumberFormat('#,##0.##', 'en_US');
+  String _debtFilter = 'unpaid'; // 'unpaid', 'settled', 'all'
+  final _fmt = NumberFormat('#,##0', 'en_US');
 
   @override
   void initState() {
@@ -30,328 +33,247 @@ class _PlanningScreenState extends State<PlanningScreen> with SingleTickerProvid
     super.dispose();
   }
 
-  void _notifyChange() {
-    if (mounted) setState(() {});
-    widget.onDataChanged();
-  }
-
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final isDarkCard = !appThemeController.hasWallpaper &&
+        appThemeController.backgroundColorHex == 0xFF1E242B;
+    final cardColor = isDarkCard ? const Color(0xFF2A323D) : Colors.white.withValues(alpha: 0.92);
+
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        title: const Text('Planning & Ledgers', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(s.t('planning_title')),
         bottom: TabBar(
           controller: _tabController,
-          indicatorColor: const Color(0xFF2DB84C),
-          labelColor: const Color(0xFF2DB84C),
-          unselectedLabelColor: Colors.grey.shade600,
-          tabs: const [
-            Tab(icon: Icon(Icons.pie_chart_outline), text: 'Budgets'),
-            Tab(icon: Icon(Icons.handshake_outlined), text: 'Debts & Loans'),
+          tabs: [
+            Tab(text: s.t('budgets_tab')),
+            Tab(text: s.t('debts_loans_tab')),
           ],
         ),
       ),
       body: TabBarView(
         controller: _tabController,
         children: [
-          _BudgetsTab(fmt: _fmt, onChanged: _notifyChange),
-          _DebtsLoansTab(fmt: _fmt, onChanged: _notifyChange),
+          _buildBudgetsTab(s, cardColor),
+          _buildDebtsLoansTab(s, cardColor),
         ],
       ),
     );
   }
-}
 
-class _BudgetsTab extends StatelessWidget {
-  final NumberFormat fmt;
-  final VoidCallback onChanged;
-
-  const _BudgetsTab({required this.fmt, required this.onChanged});
-
-  Future<Map<String, dynamic>> _loadBudgetsData() async {
-    final engine = FinancialEngineService(database);
-    final progressList = await engine.getBudgetProgressList();
-    final budgets = await database.select(database.budgets).get();
-    final categories = await database.select(database.categories).get();
-    final wallets = await database.select(database.wallets).get();
-
-    final catMap = {for (final c in categories) c.id: c.name};
-    final walletMap = {for (final w in wallets) w.id: '${w.name} (${w.currencyCode})'};
-
-    return {
-      'progressList': progressList,
-      'budgets': budgets,
-      'catMap': catMap,
-      'walletMap': walletMap,
-    };
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildBudgetsTab(AppStrings s, Color cardColor) {
     return FutureBuilder<Map<String, dynamic>>(
       future: _loadBudgetsData(),
       builder: (context, snapshot) {
-        if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-
+        if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
         final data = snapshot.data!;
-        final progressList = data['progressList'] as List<BudgetProgress>;
-        final budgets = data['budgets'] as List<Budget>;
-        final catMap = data['catMap'] as Map<int, String>;
-        final walletMap = data['walletMap'] as Map<int, String>;
+        final List<BudgetProgress> items = data['progressList'];
+        final Map<int, Category> catMap = data['catMap'];
+        final Map<int, Wallet> walletMap = data['walletMap'];
 
         double totalLimit = 0;
         double totalSpent = 0;
-        for (final p in progressList) {
+        for (final p in items) {
           totalLimit += p.budget.limitAmount;
           totalSpent += p.spentAmount;
         }
-        final totalRemaining = totalLimit - totalSpent;
+        final remaining = totalLimit - totalSpent;
 
-        return ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            // Summary Card
-            Card(
-              elevation: 0,
-              color: Colors.white,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Active Budgets Overview',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                        FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF2DB84C),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          onPressed: () => _showBudgetFormDialog(context, null),
-                          icon: const Icon(Icons.add, size: 18),
-                          label: const Text('New Budget'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _metricColumn('Total Limit', fmt.format(totalLimit), Colors.black87),
-                        ),
-                        Expanded(
-                          child: _metricColumn('Total Spent', fmt.format(totalSpent), Colors.orange.shade800),
-                        ),
-                        Expanded(
-                          child: _metricColumn(
-                            'Remaining',
-                            fmt.format(totalRemaining),
-                            totalRemaining >= 0 ? const Color(0xFF2DB84C) : Colors.red,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            if (budgets.isEmpty)
+        return RefreshIndicator(
+          onRefresh: () async => setState(() {}),
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              // Summary Card
               Card(
                 elevation: 0,
-                color: Colors.white,
+                color: cardColor,
                 child: Padding(
-                  padding: const EdgeInsets.all(32),
+                  padding: const EdgeInsets.all(16),
                   child: Column(
                     children: [
-                      Icon(Icons.savings_outlined, size: 48, color: Colors.grey.shade400),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'No Budgets Created Yet',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                      Row(
+                        children: [
+                          Expanded(child: _metricBox(s.t('total_limit'), _fmt.format(totalLimit), Colors.blue)),
+                          Expanded(child: _metricBox(s.t('total_spent'), _fmt.format(totalSpent), Colors.orange)),
+                          Expanded(
+                            child: _metricBox(
+                              s.t('remaining'),
+                              _fmt.format(remaining),
+                              remaining >= 0 ? const Color(0xFF2DB84C) : Colors.red,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Set spending limits per category to stay on track each month.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: () => _showBudgetDialog(s),
+                          icon: const Icon(Icons.add),
+                          label: Text(s.t('add_budget')),
+                        ),
                       ),
                     ],
                   ),
                 ),
-              )
-            else
-              ...progressList.map((item) {
-                final b = item.budget;
-                final catName = catMap[b.categoryId] ?? 'Category';
-                final walletLabel = b.walletId != null ? (walletMap[b.walletId!] ?? 'Wallet') : 'All Wallets';
-                final ratio = b.limitAmount > 0 ? (item.spentAmount / b.limitAmount).clamp(0.0, 1.0) : 0.0;
-                final percentText = b.limitAmount > 0
-                    ? '${((item.spentAmount / b.limitAmount) * 100).toStringAsFixed(0)}%'
-                    : '0%';
-                final isOver = item.spentAmount > b.limitAmount;
-                final barColor = isOver
-                    ? Colors.red
-                    : (ratio >= 0.8 ? Colors.orange : const Color(0xFF2DB84C));
+              ),
+              const SizedBox(height: 12),
 
-                return Card(
-                  elevation: 0,
-                  color: Colors.white,
-                  margin: const EdgeInsets.only(bottom: 12),
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+              if (items.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 36),
+                  child: Center(child: Text(s.t('no_budgets'))),
+                )
+              else
+                ...items.map((item) {
+                  final b = item.budget;
+                  final cat = catMap[b.categoryId];
+                  final wallet = b.walletId != null ? walletMap[b.walletId] : null;
+                  final ratio = b.limitAmount > 0 ? (item.spentAmount / b.limitAmount).clamp(0.0, 1.0) : 0.0;
+                  final pctText = b.limitAmount > 0
+                      ? '${((item.spentAmount / b.limitAmount) * 100).toStringAsFixed(0)}%'
+                      : '0%';
+                  final isOver = item.spentAmount > b.limitAmount;
+                  final barColor = isOver
+                      ? Colors.red
+                      : ratio >= 0.8
+                          ? Colors.orange
+                          : const Color(0xFF2DB84C);
+
+                  return Card(
+                    elevation: 0,
+                    color: cardColor,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => _showBudgetDialog(s, existing: b),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    catName,
-                                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '$walletLabel • ${DateFormat('dd MMM').format(b.startDate)} - ${DateFormat('dd MMM yyyy').format(b.endDate)}',
-                                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: barColor.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                isOver ? 'Over Budget ($percentText)' : percentText,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                  color: barColor,
+                            Row(
+                              children: [
+                                CircleAvatar(
+                                  backgroundColor: Color(cat?.colorHex ?? 0xFF2DB84C).withValues(alpha: 0.15),
+                                  child: Icon(Icons.pie_chart, color: Color(cat?.colorHex ?? 0xFF2DB84C), size: 20),
                                 ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        cat?.name ?? s.t('category'),
+                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                      ),
+                                      Text(
+                                        '${wallet?.name ?? s.t('all_wallets')} • ${DateFormat('dd/MM').format(b.startDate)} - ${DateFormat('dd/MM').format(b.endDate)}',
+                                        style: const TextStyle(fontSize: 12, color: Colors.grey),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: barColor.withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    isOver ? '${s.t('over_budget')} ($pctText)' : pctText,
+                                    style: TextStyle(color: barColor, fontWeight: FontWeight.bold, fontSize: 12),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
+                              child: LinearProgressIndicator(
+                                value: ratio,
+                                minHeight: 8,
+                                backgroundColor: Colors.grey.withValues(alpha: 0.2),
+                                color: barColor,
                               ),
                             ),
-                            PopupMenuButton<String>(
-                              onSelected: (val) async {
-                                if (val == 'edit') {
-                                  _showBudgetFormDialog(context, b);
-                                } else if (val == 'delete') {
-                                  await (database.delete(database.budgets)..where((row) => row.id.equals(b.id))).go();
-                                  onChanged();
-                                }
-                              },
-                              itemBuilder: (_) => const [
-                                PopupMenuItem(value: 'edit', child: Text('Edit Budget')),
-                                PopupMenuItem(
-                                  value: 'delete',
-                                  child: Text('Delete Budget', style: TextStyle(color: Colors.red)),
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  '${s.t('spent_label')}: ${_fmt.format(item.spentAmount)}',
+                                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                                ),
+                                Text(
+                                  '${s.t('limit_amount')}: ${_fmt.format(b.limitAmount)}',
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                                 ),
                               ],
                             ),
                           ],
                         ),
-                        const SizedBox(height: 12),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(6),
-                          child: LinearProgressIndicator(
-                            value: ratio,
-                            minHeight: 8,
-                            backgroundColor: Colors.grey.shade200,
-                            color: barColor,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'Spent: ${fmt.format(item.spentAmount)}',
-                              style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
-                            ),
-                            Text(
-                              'Limit: ${fmt.format(b.limitAmount)}',
-                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                            ),
-                          ],
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
-                );
-              }),
-          ],
+                  );
+                }),
+            ],
+          ),
         );
       },
     );
   }
 
-  Widget _metricColumn(String label, String value, Color valueColor) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
-        const SizedBox(height: 4),
-        Text(
-          value,
-          style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: valueColor),
-          overflow: TextOverflow.ellipsis,
-        ),
-      ],
-    );
+  Future<Map<String, dynamic>> _loadBudgetsData() async {
+    final progressList = await FinancialEngineService(database).getAllBudgetProgress();
+    final cats = await database.select(database.categories).get();
+    final wallets = await database.select(database.wallets).get();
+    return {
+      'progressList': progressList,
+      'catMap': {for (final c in cats) c.id: c},
+      'walletMap': {for (final w in wallets) w.id: w},
+    };
   }
 
-  Future<void> _showBudgetFormDialog(BuildContext context, Budget? existing) async {
-    final cats = await database.select(database.categories).get();
-    final expenseCats = cats.where((c) => c.type == 'expense').toList();
+  Future<void> _showBudgetDialog(AppStrings s, {Budget? existing}) async {
+    final cats = (await database.select(database.categories).get())
+        .where((c) => c.type == 'expense')
+        .toList();
     final wallets = await database.select(database.wallets).get();
+    if (!mounted) return;
 
-    if (expenseCats.isEmpty || !context.mounted) return;
-
-    int selectedCatId = existing?.categoryId ?? expenseCats.first.id;
+    int? selectedCatId = existing?.categoryId ?? (cats.isNotEmpty ? cats.first.id : null);
     int? selectedWalletId = existing?.walletId;
     final limitCtrl = TextEditingController(
       text: existing != null ? existing.limitAmount.toStringAsFixed(0) : '',
     );
-
     final now = DateTime.now();
     DateTime startDate = existing?.startDate ?? DateTime(now.year, now.month, 1);
-    DateTime endDate = existing?.endDate ?? DateTime(now.year, now.month + 1, 0, 23, 59, 59);
+    DateTime endDate = existing?.endDate ?? DateTime(now.year, now.month + 1, 0);
 
-    showDialog(
+    await showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(existing == null ? 'Create Budget' : 'Edit Budget'),
+          title: Text(existing == null ? s.t('add_budget') : s.t('edit_budget')),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 DropdownButtonFormField<int>(
                   initialValue: selectedCatId,
-                  decoration: const InputDecoration(labelText: 'Expense Category', border: OutlineInputBorder()),
-                  items: expenseCats
-                      .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
-                      .toList(),
-                  onChanged: (val) => setDialogState(() => selectedCatId = val ?? selectedCatId),
+                  decoration: InputDecoration(labelText: s.t('category'), border: const OutlineInputBorder()),
+                  items: cats.map((c) => DropdownMenuItem(value: c.id, child: Text(c.name))).toList(),
+                  onChanged: (val) => setDialogState(() => selectedCatId = val),
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<int?>(
                   initialValue: selectedWalletId,
-                  decoration: const InputDecoration(labelText: 'Wallet Scope', border: OutlineInputBorder()),
+                  decoration: InputDecoration(labelText: s.t('wallet'), border: const OutlineInputBorder()),
                   items: [
-                    const DropdownMenuItem<int?>(value: null, child: Text('All Wallets')),
+                    DropdownMenuItem<int?>(value: null, child: Text(s.t('all_wallets'))),
                     ...wallets.map((w) => DropdownMenuItem<int?>(value: w.id, child: Text(w.name))),
                   ],
                   onChanged: (val) => setDialogState(() => selectedWalletId = val),
@@ -360,25 +282,24 @@ class _BudgetsTab extends StatelessWidget {
                 TextField(
                   controller: limitCtrl,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'Spending Limit', border: OutlineInputBorder()),
+                  decoration: InputDecoration(labelText: s.t('limit_amount'), border: const OutlineInputBorder()),
                 ),
                 const SizedBox(height: 12),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.date_range),
-                  title: const Text('Period', style: TextStyle(fontSize: 13)),
-                  subtitle: Text('${DateFormat('dd/MM/yyyy').format(startDate)} → ${DateFormat('dd/MM/yyyy').format(endDate)}'),
+                  title: Text('${DateFormat('dd/MM/yyyy').format(startDate)} → ${DateFormat('dd/MM/yyyy').format(endDate)}'),
                   onTap: () async {
-                    final picked = await showDateRangePicker(
+                    final range = await showDateRangePicker(
                       context: ctx,
                       firstDate: DateTime(2020),
                       lastDate: DateTime(2035),
                       initialDateRange: DateTimeRange(start: startDate, end: endDate),
                     );
-                    if (picked != null) {
+                    if (range != null) {
                       setDialogState(() {
-                        startDate = picked.start;
-                        endDate = DateTime(picked.end.year, picked.end.month, picked.end.day, 23, 59, 59);
+                        startDate = range.start;
+                        endDate = range.end;
                       });
                     }
                   },
@@ -387,17 +308,26 @@ class _BudgetsTab extends StatelessWidget {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            if (existing != null)
+              TextButton(
+                onPressed: () async {
+                  await (database.delete(database.budgets)..where((b) => b.id.equals(existing.id))).go();
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  setState(() {});
+                  widget.onDataChanged();
+                },
+                child: Text(s.t('delete'), style: const TextStyle(color: Colors.red)),
+              ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.t('cancel'))),
             FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF2DB84C)),
               onPressed: () async {
                 final limit = double.tryParse(limitCtrl.text.replaceAll(',', ''));
-                if (limit == null || limit <= 0) return;
+                if (limit == null || limit <= 0 || selectedCatId == null) return;
 
                 if (existing == null) {
                   await database.into(database.budgets).insert(
                         BudgetsCompanion.insert(
-                          categoryId: selectedCatId,
+                          categoryId: selectedCatId!,
                           walletId: drift.Value(selectedWalletId),
                           limitAmount: limit,
                           startDate: startDate,
@@ -407,7 +337,7 @@ class _BudgetsTab extends StatelessWidget {
                 } else {
                   await (database.update(database.budgets)..where((b) => b.id.equals(existing.id))).write(
                     BudgetsCompanion(
-                      categoryId: drift.Value(selectedCatId),
+                      categoryId: drift.Value(selectedCatId!),
                       walletId: drift.Value(selectedWalletId),
                       limitAmount: drift.Value(limit),
                       startDate: drift.Value(startDate),
@@ -415,339 +345,179 @@ class _BudgetsTab extends StatelessWidget {
                     ),
                   );
                 }
-
                 if (ctx.mounted) Navigator.pop(ctx);
-                onChanged();
+                setState(() {});
+                widget.onDataChanged();
               },
-              child: const Text('Save'),
+              child: Text(s.t('save')),
             ),
           ],
         ),
       ),
     );
   }
-}
 
-class _DebtsLoansTab extends StatefulWidget {
-  final NumberFormat fmt;
-  final VoidCallback onChanged;
-
-  const _DebtsLoansTab({required this.fmt, required this.onChanged});
-
-  @override
-  State<_DebtsLoansTab> createState() => _DebtsLoansTabState();
-}
-
-class _DebtsLoansTabState extends State<_DebtsLoansTab> {
-  String _filter = 'unpaid'; // 'unpaid', 'settled', 'all'
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildDebtsLoansTab(AppStrings s, Color cardColor) {
     return FutureBuilder<List<Transaction>>(
-      future: (database.select(database.transactions)
-            ..where((t) => t.type.equals('debt') | t.type.equals('loan'))
-            ..orderBy([(t) => drift.OrderingTerm.desc(t.date)]))
-          .get(),
+      future: database.select(database.transactions).get(),
       builder: (context, snapshot) {
-        if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
+        if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
+        final allItems = snapshot.data!.where((t) => t.type == 'debt' || t.type == 'loan').toList()
+          ..sort((a, b) => b.date.compareTo(a.date));
 
-        final allRecords = snapshot.data!;
-        double unpaidDebtTotal = 0; // I owe others
-        double unpaidLoanTotal = 0; // Others owe me
-
-        for (final r in allRecords) {
-          if (!r.isSettled) {
-            if (r.type == 'debt') unpaidDebtTotal += r.amount;
-            if (r.type == 'loan') unpaidLoanTotal += r.amount;
+        double unpaidPayable = 0;
+        double unpaidReceivable = 0;
+        for (final t in allItems) {
+          if (!t.isSettled) {
+            if (t.type == 'debt') unpaidPayable += t.amount;
+            if (t.type == 'loan') unpaidReceivable += t.amount;
           }
         }
 
-        final filtered = allRecords.where((r) {
-          if (_filter == 'unpaid') return !r.isSettled;
-          if (_filter == 'settled') return r.isSettled;
+        final filtered = allItems.where((t) {
+          if (_debtFilter == 'unpaid') return !t.isSettled;
+          if (_debtFilter == 'settled') return t.isSettled;
           return true;
         }).toList();
 
-        return ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            // Summary Overview Card
-            Card(
-              elevation: 0,
-              color: Colors.white,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Debts & Loans Summary',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                        FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF2DB84C),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          onPressed: () async {
-                            final added = await Navigator.push<bool>(
-                              context,
-                              MaterialPageRoute(builder: (_) => const AddTransactionScreen()),
-                            );
-                            if (added == true) widget.onChanged();
-                          },
-                          icon: const Icon(Icons.add, size: 18),
-                          label: const Text('Add Record'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _summaryBox(
-                            title: 'I Owe (Payable)',
-                            amount: widget.fmt.format(unpaidDebtTotal),
-                            color: Colors.orange.shade800,
-                            icon: Icons.call_received,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _summaryBox(
-                            title: 'Owed to Me (Receivable)',
-                            amount: widget.fmt.format(unpaidLoanTotal),
-                            color: const Color(0xFF2DB84C),
-                            icon: Icons.call_made,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            // Filter Chips
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'unpaid', label: Text('Unpaid')),
-                ButtonSegment(value: 'settled', label: Text('Settled')),
-                ButtonSegment(value: 'all', label: Text('All')),
-              ],
-              selected: {_filter},
-              onSelectionChanged: (sel) => setState(() => _filter = sel.first),
-            ),
-            const SizedBox(height: 12),
-
-            if (filtered.isEmpty)
+        return RefreshIndicator(
+          onRefresh: () async => setState(() {}),
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              // Payable / Receivable Summary
               Card(
                 elevation: 0,
-                color: Colors.white,
+                color: cardColor,
                 child: Padding(
-                  padding: const EdgeInsets.all(32),
-                  child: Column(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
                     children: [
-                      Icon(Icons.handshake_outlined, size: 48, color: Colors.grey.shade400),
-                      const SizedBox(height: 12),
-                      Text(
-                        'No ${_filter == 'all' ? '' : _filter} debts or loans found.',
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                      ),
+                      Expanded(child: _metricBox(s.t('i_owe'), _fmt.format(unpaidPayable), Colors.orange)),
+                      Expanded(child: _metricBox(s.t('owed_to_me'), _fmt.format(unpaidReceivable), const Color(0xFF2DB84C))),
                     ],
                   ),
                 ),
-              )
-            else
-              ...filtered.map((item) {
-                final isDebt = item.type == 'debt';
-                final badgeColor = isDebt ? Colors.orange.shade800 : const Color(0xFF2DB84C);
+              ),
+              const SizedBox(height: 12),
 
-                return Card(
-                  elevation: 0,
-                  color: Colors.white,
-                  margin: const EdgeInsets.only(bottom: 10),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            CircleAvatar(
-                              backgroundColor: badgeColor.withValues(alpha: 0.12),
-                              child: Icon(
-                                isDebt ? Icons.call_received : Icons.call_made,
-                                color: badgeColor,
+              // Filter Chips
+              SegmentedButton<String>(
+                segments: [
+                  ButtonSegment(value: 'unpaid', label: Text(s.t('unpaid'))),
+                  ButtonSegment(value: 'settled', label: Text(s.t('settled'))),
+                  ButtonSegment(value: 'all', label: Text(s.t('all'))),
+                ],
+                selected: {_debtFilter},
+                onSelectionChanged: (val) => setState(() => _debtFilter = val.first),
+              ),
+              const SizedBox(height: 12),
+
+              if (filtered.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 36),
+                  child: Center(child: Text(s.t('no_debts_loans'))),
+                )
+              else
+                ...filtered.map((item) {
+                  final isDebt = item.type == 'debt';
+                  return Card(
+                    elevation: 0,
+                    color: cardColor,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    child: ListTile(
+                      onTap: () async {
+                        final updated = await Navigator.push<bool>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => AddTransactionScreen(existingTransaction: item),
+                          ),
+                        );
+                        if (updated == true) {
+                          setState(() {});
+                          widget.onDataChanged();
+                        }
+                      },
+                      leading: CircleAvatar(
+                        backgroundColor: (isDebt ? Colors.orange : Colors.green).withValues(alpha: 0.15),
+                        child: Icon(
+                          isDebt ? Icons.call_received : Icons.call_made,
+                          color: isDebt ? Colors.orange : Colors.green,
+                        ),
+                      ),
+                      title: Text(
+                        '${item.personName?.isNotEmpty == true ? item.personName! : '---'} • ${isDebt ? s.t('i_borrowed') : s.t('i_lent')}',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: Text(
+                        '${DateFormat('dd/MM/yyyy').format(item.date)} • ${item.isSettled ? s.t('settled') : s.t('unpaid')}',
+                      ),
+                      trailing: item.isSettled
+                          ? Text(
+                              _fmt.format(item.amount),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                decoration: TextDecoration.lineThrough,
+                                color: Colors.grey,
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    item.personName?.isNotEmpty == true ? item.personName! : 'Unnamed Contact',
-                                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${isDebt ? 'Borrowed (Debt)' : 'Lent (Loan)'} • ${DateFormat('dd MMM yyyy').format(item.date)}',
-                                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Column(
+                            )
+                          : Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
                                 Text(
-                                  widget.fmt.format(item.amount),
+                                  _fmt.format(item.amount),
                                   style: TextStyle(
-                                    fontSize: 16,
                                     fontWeight: FontWeight.bold,
-                                    color: badgeColor,
+                                    color: isDebt ? Colors.orange : Colors.green,
                                   ),
                                 ),
                                 const SizedBox(height: 4),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: item.isSettled
-                                        ? Colors.grey.shade200
-                                        : Colors.amber.withValues(alpha: 0.2),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
+                                InkWell(
+                                  onTap: () async {
+                                    await FinancialEngineService(database).settleDebtOrLoan(item);
+                                    setState(() {});
+                                    widget.onDataChanged();
+                                  },
                                   child: Text(
-                                    item.isSettled ? 'Settled' : 'Unpaid',
-                                    style: TextStyle(
+                                    isDebt ? s.t('repay_debt') : s.t('mark_collected'),
+                                    style: const TextStyle(
                                       fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: item.isSettled ? Colors.grey.shade700 : Colors.amber.shade900,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.blue,
                                     ),
                                   ),
                                 ),
                               ],
                             ),
-                          ],
-                        ),
-                        if (item.note?.isNotEmpty == true) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            'Note: ${item.note!}',
-                            style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
-                          ),
-                        ],
-                        const Divider(height: 20),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            TextButton.icon(
-                              onPressed: () async {
-                                final updated = await Navigator.push<bool>(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => AddTransactionScreen(existingTransaction: item),
-                                  ),
-                                );
-                                if (updated == true) widget.onChanged();
-                              },
-                              icon: const Icon(Icons.edit_outlined, size: 18),
-                              label: const Text('Edit'),
-                            ),
-                            if (!item.isSettled) ...[
-                              const SizedBox(width: 8),
-                              FilledButton.icon(
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: const Color(0xFF2DB84C),
-                                  visualDensity: VisualDensity.compact,
-                                ),
-                                onPressed: () => _confirmSettle(context, item),
-                                icon: const Icon(Icons.check_circle_outline, size: 18),
-                                label: Text(isDebt ? 'Repay Debt' : 'Mark Collected'),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ],
                     ),
-                  ),
-                );
-              }),
-          ],
+                  );
+                }),
+            ],
+          ),
         );
       },
     );
   }
 
-  Widget _summaryBox({
-    required String title,
-    required String amount,
-    required Color color,
-    required IconData icon,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 16, color: color),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  title,
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade800, fontWeight: FontWeight.w500),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            amount,
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _confirmSettle(BuildContext context, Transaction item) {
-    final isDebt = item.type == 'debt';
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(isDebt ? 'Repay Debt?' : 'Collect Loan?'),
-        content: Text(
-          isDebt
-              ? 'This will mark your debt to ${item.personName ?? 'contact'} as settled and record an offsetting expense transaction.'
-              : 'This will mark the loan to ${item.personName ?? 'contact'} as settled and record an offsetting income transaction.',
+  Widget _metricBox(String label, String value, Color color) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 12, color: Colors.grey),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF2DB84C)),
-            onPressed: () async {
-              await FinancialEngineService(database).settleDebtOrLoan(item);
-              if (ctx.mounted) Navigator.pop(ctx);
-              widget.onChanged();
-            },
-            child: const Text('Confirm'),
-          ),
-        ],
-      ),
+        const SizedBox(height: 4),
+        Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: color),
+        ),
+      ],
     );
   }
 }
