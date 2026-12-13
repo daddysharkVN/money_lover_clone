@@ -3,6 +3,7 @@ import 'package:drift/drift.dart' as drift;
 import 'package:intl/intl.dart';
 import '../main.dart';
 import '../database/app_database.dart';
+import 'add_transaction_screen.dart';
 
 class TransactionsScreen extends StatefulWidget {
   final VoidCallback onDataChanged;
@@ -13,7 +14,7 @@ class TransactionsScreen extends StatefulWidget {
 }
 
 class _TransactionsScreenState extends State<TransactionsScreen> {
-  final _fmt = NumberFormat('#,##0', 'en_US');
+  final _fmt = NumberFormat('#,##0.##', 'en_US');
 
   @override
   Widget build(BuildContext context) {
@@ -44,16 +45,30 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                 ),
                 onDismissed: (_) async {
                   await (database.delete(database.transactions)..where((row) => row.id.equals(t.id))).go();
+                  setState(() {});
                   widget.onDataChanged();
                 },
                 child: Card(
                   elevation: 0,
                   color: Colors.white,
                   child: ListTile(
+                    onTap: () async {
+                      final updated = await Navigator.push<bool>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => AddTransactionScreen(existingTransaction: t),
+                        ),
+                      );
+                      if (updated == true) {
+                        setState(() {});
+                        widget.onDataChanged();
+                      }
+                    },
                     title: Text(t.note?.isNotEmpty == true ? t.note! : t.type.toUpperCase()),
                     subtitle: Text(
                       '${DateFormat('dd/MM/yyyy').format(t.date)}'
-                      '${t.personName != null ? ' • ${t.personName}' : ''}',
+                      '${t.personName != null ? ' • ${t.personName}' : ''}'
+                      ' • Tap to edit',
                     ),
                     trailing: Text(
                       '${isPositive ? '+' : '-'}${_fmt.format(t.amount)}',

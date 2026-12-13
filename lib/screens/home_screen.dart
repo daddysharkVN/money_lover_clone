@@ -6,6 +6,7 @@ import '../main.dart';
 import '../database/app_database.dart';
 import '../services/icloud_sync_service.dart';
 import '../services/currency_exchange_service.dart';
+import 'add_transaction_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final VoidCallback onDataChanged;
@@ -203,25 +204,59 @@ class _HomeScreenState extends State<HomeScreen> {
 
                           return ListTile(
                             contentPadding: EdgeInsets.zero,
+                            onTap: () => _showWalletOptions(w, nativeBal),
                             leading: CircleAvatar(
                               backgroundColor: const Color(0xFF2DB84C).withValues(alpha: 0.15),
                               child: const Icon(Icons.account_balance_wallet, color: Color(0xFF2DB84C)),
                             ),
                             title: Text(w.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                            subtitle: Text(w.currencyCode),
-                            trailing: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.end,
+                            subtitle: Text('${w.currencyCode} • Tap for options'),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                Text(
-                                  _formatMoney(nativeBal, w.currencyCode),
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      _formatMoney(nativeBal, w.currencyCode),
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                    ),
+                                    if (isForeign)
+                                      Text(
+                                        '≈ ${_formatMoney(convertedBal, _baseCurrency)}',
+                                        style: const TextStyle(fontSize: 12, color: Colors.grey),
+                                      ),
+                                  ],
                                 ),
-                                if (isForeign)
-                                  Text(
-                                    '≈ ${_formatMoney(convertedBal, _baseCurrency)}',
-                                    style: const TextStyle(fontSize: 12, color: Colors.grey),
-                                  ),
+                                PopupMenuButton<String>(
+                                  onSelected: (action) {
+                                    if (action == 'topup') _showAddCashDialog(w);
+                                    if (action == 'delete') _confirmDeleteWallet(w, wallets.length);
+                                  },
+                                  itemBuilder: (_) => const [
+                                    PopupMenuItem(
+                                      value: 'topup',
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.add_circle_outline, color: Color(0xFF2DB84C), size: 20),
+                                          SizedBox(width: 8),
+                                          Text('Add Cash / Top Up'),
+                                        ],
+                                      ),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'delete',
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                                          SizedBox(width: 8),
+                                          Text('Remove Wallet', style: TextStyle(color: Colors.red)),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ],
                             ),
                           );
@@ -232,7 +267,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 16),
 
-                // Monthly Report Summary (Consolidated in Base Currency)
+                // Monthly Report Summary
                 Card(
                   elevation: 0,
                   color: Colors.white,
@@ -262,7 +297,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 16),
 
-                // Recent Transactions
+                // Recent Transactions (Tap to Edit)
                 const Text('Recent Transactions', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                 const SizedBox(height: 8),
                 if (recentTxns.isEmpty)
@@ -273,21 +308,34 @@ class _HomeScreenState extends State<HomeScreen> {
                 else
                   ...recentTxns.map((t) {
                     final wCurr = walletCurrencyMap[t.walletId] ?? _baseCurrency;
+                    final isPositive = t.type == 'income' || t.type == 'debt';
                     return Card(
                       elevation: 0,
                       color: Colors.white,
                       child: ListTile(
+                        onTap: () async {
+                          final updated = await Navigator.push<bool>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => AddTransactionScreen(existingTransaction: t),
+                            ),
+                          );
+                          if (updated == true) {
+                            setState(() {});
+                            widget.onDataChanged();
+                          }
+                        },
                         leading: Icon(
-                          t.type == 'income' ? Icons.arrow_downward : Icons.arrow_upward,
-                          color: t.type == 'income' ? Colors.blue : Colors.red,
+                          isPositive ? Icons.arrow_downward : Icons.arrow_upward,
+                          color: isPositive ? Colors.blue : Colors.red,
                         ),
                         title: Text(t.note?.isNotEmpty == true ? t.note! : t.type.toUpperCase()),
-                        subtitle: Text(DateFormat('dd MMM yyyy').format(t.date)),
+                        subtitle: Text('${DateFormat('dd MMM yyyy').format(t.date)} • Tap to edit'),
                         trailing: Text(
-                          '${t.type == 'income' ? '+' : '-'}${_formatMoney(t.amount, wCurr)}',
+                          '${isPositive ? '+' : '-'}${_formatMoney(t.amount, wCurr)}',
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
-                            color: t.type == 'income' ? Colors.blue : Colors.red,
+                            color: isPositive ? Colors.blue : Colors.red,
                           ),
                         ),
                       ),
@@ -312,6 +360,162 @@ class _HomeScreenState extends State<HomeScreen> {
           style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 16),
         ),
       ],
+    );
+  }
+
+  void _showWalletOptions(Wallet wallet, double currentBalance) {
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: Text(wallet.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: Text('Current balance: ${_formatMoney(currentBalance, wallet.currencyCode)}'),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.add_circle_outline, color: Color(0xFF2DB84C)),
+              title: const Text('Add Cash / Top Up Wallet'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _showAddCashDialog(wallet);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: const Text('Remove Wallet', style: TextStyle(color: Colors.red)),
+              onTap: () async {
+                Navigator.pop(ctx);
+                final count = (await database.select(database.wallets).get()).length;
+                if (mounted) _confirmDeleteWallet(wallet, count);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showAddCashDialog(Wallet wallet) {
+    final amountCtrl = TextEditingController();
+    final noteCtrl = TextEditingController(text: 'Cash Top-Up');
+    bool recordAsIncome = true;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('Add Cash to ${wallet.name}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: amountCtrl,
+                autofocus: true,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'Amount (${wallet.currencyCode})',
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: noteCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Note',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Record as Income transaction', style: TextStyle(fontSize: 13)),
+                subtitle: const Text('Uncheck to adjust initial balance directly', style: TextStyle(fontSize: 11)),
+                value: recordAsIncome,
+                onChanged: (val) => setDialogState(() => recordAsIncome = val ?? true),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                final addAmt = double.tryParse(amountCtrl.text.replaceAll(',', ''));
+                if (addAmt == null || addAmt <= 0) return;
+
+                if (recordAsIncome) {
+                  final cats = await database.select(database.categories).get();
+                  final incomeCat = cats.where((c) => c.type == 'income').firstOrNull;
+                  await database.into(database.transactions).insert(
+                        TransactionsCompanion.insert(
+                          walletId: wallet.id,
+                          categoryId: drift.Value(incomeCat?.id),
+                          type: 'income',
+                          amount: addAmt,
+                          note: drift.Value(noteCtrl.text.trim().isEmpty ? 'Cash Top-Up' : noteCtrl.text.trim()),
+                          date: DateTime.now(),
+                        ),
+                      );
+                } else {
+                  await (database.update(database.wallets)..where((w) => w.id.equals(wallet.id))).write(
+                    WalletsCompanion(
+                      initialBalance: drift.Value(wallet.initialBalance + addAmt),
+                      updatedAt: drift.Value(DateTime.now()),
+                    ),
+                  );
+                }
+
+                if (ctx.mounted) Navigator.pop(ctx);
+                setState(() {});
+                widget.onDataChanged();
+              },
+              child: const Text('Add Cash'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _confirmDeleteWallet(Wallet wallet, int totalWallets) {
+    if (totalWallets <= 1) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('You must keep at least one wallet.')),
+      );
+      return;
+    }
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Remove "${wallet.name}"?'),
+        content: const Text(
+          'This will permanently delete this wallet along with its transactions, budgets, and recurring rules.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () async {
+              await database.transaction(() async {
+                await (database.delete(database.transactions)
+                      ..where((t) => t.walletId.equals(wallet.id) | t.targetWalletId.equals(wallet.id)))
+                    .go();
+                await (database.delete(database.budgets)..where((b) => b.walletId.equals(wallet.id))).go();
+                await (database.delete(database.recurringRules)..where((r) => r.walletId.equals(wallet.id))).go();
+                await (database.delete(database.wallets)..where((w) => w.id.equals(wallet.id))).go();
+              });
+
+              if (ctx.mounted) Navigator.pop(ctx);
+              setState(() {});
+              widget.onDataChanged();
+            },
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
     );
   }
 
