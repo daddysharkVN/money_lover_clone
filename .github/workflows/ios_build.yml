@@ -1,4 +1,4 @@
-name: Build Unsigned iOS IPA
+name: Build Unsigned IPA
 
 on:
   push:
@@ -6,31 +6,41 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-ios:
+  build:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.27.0'
           channel: 'stable'
 
-      - name: Install dependencies & generate code
+      - name: Get packages & build config
         run: |
           flutter pub get
           dart run build_runner build --delete-conflicting-outputs
+          flutter build ios --config-only --release --no-codesign
 
-      - name: Build unsigned iOS app
+      - name: Compile without Apple Developer account
         run: |
-          flutter build ios --release --no-codesign
+          cd ios
+          pod install
+          xcodebuild -workspace Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ../build/ios \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+          cd ..
           mkdir -p build/ios/ipa/Payload
-          cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          cp -r build/ios/Build/Products/Release-iphoneos/Runner.app build/ios/ipa/Payload/
           cd build/ios/ipa && zip -r MoneyLoverClone.ipa Payload
 
-      - name: Upload IPA Artifact
+      - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: MoneyLoverClone-iOS
+          name: MoneyLoverClone-IPA
           path: build/ios/ipa/MoneyLoverClone.ipa
 
