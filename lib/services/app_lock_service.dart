@@ -31,10 +31,8 @@ class AppLockService {
 
       return await _auth.authenticate(
         localizedReason: 'Unlock Money Lover Clone to access your finances',
-        options: const AuthenticationOptions(
-          stickyAuth: true,
-          biometricOnly: false,
-        ),
+        persistAcrossBackgrounding: true,
+        biometricOnly: false,
       );
     } on PlatformException {
       return false;
