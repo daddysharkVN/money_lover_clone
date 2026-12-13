@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:drift/drift.dart' as drift;
 import 'database/app_database.dart';
+import 'l10n/app_localizations.dart';
 import 'screens/home_screen.dart';
 import 'screens/transactions_screen.dart';
 import 'screens/reports_screen.dart';
@@ -12,18 +14,22 @@ import 'services/app_lock_service.dart';
 import 'widgets/app_lock_gate.dart';
 
 late AppDatabase database;
+final AppLocaleController localeController = AppLocaleController();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // 1. Pull newer iCloud snapshot before opening SQLite
+  // Load saved language preference (en, vi, zh)
+  await localeController.loadSavedLanguage();
+
+  // Pull newer iCloud snapshot before opening SQLite
   await ICloudSyncService().autoSyncOnLaunch();
 
-  // 2. Initialize Drift database & seed defaults
+  // Initialize Drift database & seed defaults
   database = AppDatabase();
   await _seedInitialData();
 
-  // 3. Generate any overdue recurring transactions
+  // Generate any overdue recurring transactions
   await RecurringEngineService(database).processDueRecurringTransactions();
 
   runApp(const MoneyLoverApp());
@@ -62,15 +68,31 @@ class MoneyLoverApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Money Lover Clone',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorSchemeSeed: const Color(0xFF2DB84C),
-        scaffoldBackgroundColor: const Color(0xFFF4F6F8),
-      ),
-      home: const AppLockGate(child: MainShell()),
+    return ListenableBuilder(
+      listenable: localeController,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'Money Lover Clone',
+          debugShowCheckedModeBanner: false,
+          locale: localeController.locale,
+          supportedLocales: const [
+            Locale('en'),
+            Locale('vi'),
+            Locale('zh'),
+          ],
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          theme: ThemeData(
+            useMaterial3: true,
+            colorSchemeSeed: const Color(0xFF2DB84C),
+            scaffoldBackgroundColor: const Color(0xFFF4F6F8),
+          ),
+          home: const AppLockGate(child: MainShell()),
+        );
+      },
     );
   }
 }
@@ -142,6 +164,7 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     final screens = [
       HomeScreen(onDataChanged: _refresh),
       TransactionsScreen(onDataChanged: _refresh),
@@ -171,13 +194,13 @@ class _MainShellState extends State<MainShell> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
-            _navItem(Icons.home_rounded, 'Home', 0),
-            _navItem(Icons.receipt_long_rounded, 'Transactions', 1),
+            _navItem(Icons.home_rounded, s.navHome, 0),
+            _navItem(Icons.receipt_long_rounded, s.navTransactions, 1),
             const SizedBox(width: 40),
-            _navItem(Icons.pie_chart_rounded, 'Reports', 2),
+            _navItem(Icons.pie_chart_rounded, s.navReports, 2),
             GestureDetector(
               onLongPress: _openSecuritySheet,
-              child: _navItem(Icons.account_balance_wallet_rounded, 'Planning', 3),
+              child: _navItem(Icons.account_balance_wallet_rounded, s.navPlanning, 3),
             ),
           ],
         ),
@@ -196,6 +219,8 @@ class _MainShellState extends State<MainShell> {
           Icon(icon, color: color),
           Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 11,
               color: color,
@@ -207,4 +232,3 @@ class _MainShellState extends State<MainShell> {
     );
   }
 }
-

@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../main.dart';
 import '../database/app_database.dart';
+import '../l10n/app_localizations.dart';
 import '../services/icloud_sync_service.dart';
 import '../services/currency_exchange_service.dart';
 import 'add_transaction_screen.dart';
@@ -117,29 +118,74 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final currentLang = localeController.languageCode;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Consolidated Net Worth', style: TextStyle(fontSize: 15, color: Colors.grey)),
+        titleSpacing: 16,
+        title: Text(
+          s.consolidatedNetWorth,
+          style: const TextStyle(fontSize: 15, color: Colors.grey, fontWeight: FontWeight.w500),
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
-          PopupMenuButton<String>(
-            tooltip: 'Base Currency',
-            initialValue: _baseCurrency,
-            onSelected: _setBaseCurrency,
-            itemBuilder: (_) => _supportedCurrencies
-                .map((c) => PopupMenuItem(value: c, child: Text('Display in $c')))
-                .toList(),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Chip(
-                avatar: const Icon(Icons.currency_exchange, size: 16, color: Color(0xFF2DB84C)),
-                label: Text(_baseCurrency, style: const TextStyle(fontWeight: FontWeight.bold)),
-                visualDensity: VisualDensity.compact,
+          // Language Droplist (English, Vietnamese, Chinese)
+          Container(
+            margin: const EdgeInsets.symmetric(vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+              color: Colors.grey.shade200,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: currentLang,
+                isDense: true,
+                icon: const Icon(Icons.arrow_drop_down, size: 18),
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black87),
+                items: const [
+                  DropdownMenuItem(value: 'en', child: Text('EN')),
+                  DropdownMenuItem(value: 'vi', child: Text('VI')),
+                  DropdownMenuItem(value: 'zh', child: Text('中文')),
+                ],
+                onChanged: (code) {
+                  if (code != null) {
+                    localeController.setLanguage(code);
+                  }
+                },
               ),
             ),
           ),
+          const SizedBox(width: 6),
+
+          // Base Currency Droplist
+          Container(
+            margin: const EdgeInsets.symmetric(vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFF2DB84C).withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: _baseCurrency,
+                isDense: true,
+                icon: const Icon(Icons.arrow_drop_down, size: 18, color: Color(0xFF2DB84C)),
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF2DB84C)),
+                items: _supportedCurrencies
+                    .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                    .toList(),
+                onChanged: (val) {
+                  if (val != null) _setBaseCurrency(val);
+                },
+              ),
+            ),
+          ),
+
           IconButton(
             icon: const Icon(Icons.cloud_sync_rounded),
-            tooltip: 'Sync to iCloud',
+            tooltip: 'iCloud Sync',
             onPressed: () async {
               await ICloudSyncService().uploadDatabase();
               if (mounted) {
@@ -172,12 +218,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold),
                 ),
                 Text(
-                  'All wallets converted to $_baseCurrency',
+                  s.allWalletsConvertedTo(_baseCurrency),
                   style: const TextStyle(fontSize: 12, color: Colors.grey),
                 ),
                 const SizedBox(height: 16),
 
-                // Wallets Card
+                // My Wallets Card (Clean, non-wrapping layout)
                 Card(
                   elevation: 0,
                   color: Colors.white,
@@ -189,76 +235,143 @@ class _HomeScreenState extends State<HomeScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text('My Wallets', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                            Text(
+                              s.myWallets,
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                            ),
                             TextButton(
-                              onPressed: () => _showAddWalletDialog(),
-                              child: const Text('+ Add Wallet'),
+                              onPressed: () => _showAddWalletDialog(s),
+                              child: Text(s.addWallet),
                             ),
                           ],
                         ),
                         const Divider(),
-                        ...wallets.map((w) {
+                        ...List.generate(wallets.length, (index) {
+                          final w = wallets[index];
                           final nativeBal = nativeBalances[w.id] ?? 0;
                           final convertedBal = convertedBalances[w.id] ?? 0;
                           final isForeign = w.currencyCode != _baseCurrency;
 
-                          return ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            onTap: () => _showWalletOptions(w, nativeBal),
-                            leading: CircleAvatar(
-                              backgroundColor: const Color(0xFF2DB84C).withValues(alpha: 0.15),
-                              child: const Icon(Icons.account_balance_wallet, color: Color(0xFF2DB84C)),
-                            ),
-                            title: Text(w.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                            subtitle: Text('${w.currencyCode} • Tap for options'),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    Text(
-                                      _formatMoney(nativeBal, w.currencyCode),
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                                    ),
-                                    if (isForeign)
-                                      Text(
-                                        '≈ ${_formatMoney(convertedBal, _baseCurrency)}',
-                                        style: const TextStyle(fontSize: 12, color: Colors.grey),
+                          return Column(
+                            children: [
+                              InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () => _showWalletOptions(w, nativeBal, s),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.center,
+                                    children: [
+                                      CircleAvatar(
+                                        radius: 20,
+                                        backgroundColor: const Color(0xFF2DB84C).withValues(alpha: 0.15),
+                                        child: const Icon(
+                                          Icons.account_balance_wallet,
+                                          color: Color(0xFF2DB84C),
+                                          size: 20,
+                                        ),
                                       ),
-                                  ],
-                                ),
-                                PopupMenuButton<String>(
-                                  onSelected: (action) {
-                                    if (action == 'topup') _showAddCashDialog(w);
-                                    if (action == 'delete') _confirmDeleteWallet(w, wallets.length);
-                                  },
-                                  itemBuilder: (_) => const [
-                                    PopupMenuItem(
-                                      value: 'topup',
-                                      child: Row(
+                                      const SizedBox(width: 12),
+                                      // Left Column: Wallet Name + Currency Badge
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              w.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w600,
+                                                fontSize: 15,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 3),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: Colors.grey.shade100,
+                                                borderRadius: BorderRadius.circular(4),
+                                              ),
+                                              child: Text(
+                                                w.currencyCode,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: Colors.grey.shade700,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      // Right Column: Native Balance + Converted Equivalent
+                                      Column(
+                                        crossAxisAlignment: CrossAxisAlignment.end,
                                         children: [
-                                          Icon(Icons.add_circle_outline, color: Color(0xFF2DB84C), size: 20),
-                                          SizedBox(width: 8),
-                                          Text('Add Cash / Top Up'),
+                                          Text(
+                                            _formatMoney(nativeBal, w.currencyCode),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 15,
+                                            ),
+                                          ),
+                                          if (isForeign) ...[
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              '≈ ${_formatMoney(convertedBal, _baseCurrency)}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.grey.shade600,
+                                              ),
+                                            ),
+                                          ],
                                         ],
                                       ),
-                                    ),
-                                    PopupMenuItem(
-                                      value: 'delete',
-                                      child: Row(
-                                        children: [
-                                          Icon(Icons.delete_outline, color: Colors.red, size: 20),
-                                          SizedBox(width: 8),
-                                          Text('Remove Wallet', style: TextStyle(color: Colors.red)),
+                                      const SizedBox(width: 4),
+                                      PopupMenuButton<String>(
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                        icon: Icon(Icons.more_vert, size: 20, color: Colors.grey.shade600),
+                                        onSelected: (action) {
+                                          if (action == 'topup') _showAddCashDialog(w, s);
+                                          if (action == 'delete') _confirmDeleteWallet(w, wallets.length, s);
+                                        },
+                                        itemBuilder: (_) => [
+                                          PopupMenuItem(
+                                            value: 'topup',
+                                            child: Row(
+                                              children: [
+                                                const Icon(Icons.add_circle_outline, color: Color(0xFF2DB84C), size: 20),
+                                                const SizedBox(width: 8),
+                                                Text(s.addCashTopUp),
+                                              ],
+                                            ),
+                                          ),
+                                          PopupMenuItem(
+                                            value: 'delete',
+                                            child: Row(
+                                              children: [
+                                                const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                                                const SizedBox(width: 8),
+                                                Text(s.removeWallet, style: const TextStyle(color: Colors.red)),
+                                              ],
+                                            ),
+                                          ),
                                         ],
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
-                              ],
-                            ),
+                              ),
+                              if (index < wallets.length - 1)
+                                Divider(height: 1, color: Colors.grey.shade100),
+                            ],
                           );
                         }),
                       ],
@@ -277,17 +390,17 @@ class _HomeScreenState extends State<HomeScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'This Month Overview ($_baseCurrency)',
+                          s.thisMonthOverview(_baseCurrency),
                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                         ),
                         const SizedBox(height: 12),
                         Row(
                           children: [
                             Expanded(
-                              child: _summaryTile('Income', data['monthIncome'], Colors.blue),
+                              child: _summaryTile(s.income, data['monthIncome'], Colors.blue),
                             ),
                             Expanded(
-                              child: _summaryTile('Expense', data['monthExpense'], Colors.red),
+                              child: _summaryTile(s.expense, data['monthExpense'], Colors.red),
                             ),
                           ],
                         ),
@@ -297,13 +410,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 16),
 
-                // Recent Transactions (Tap to Edit)
-                const Text('Recent Transactions', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                // Recent Transactions
+                Text(s.recentTransactions, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                 const SizedBox(height: 8),
                 if (recentTxns.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(child: Text('No transactions yet. Tap + to add one!')),
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Center(child: Text(s.noTransactionsYet)),
                   )
                 else
                   ...recentTxns.map((t) {
@@ -329,8 +442,12 @@ class _HomeScreenState extends State<HomeScreen> {
                           isPositive ? Icons.arrow_downward : Icons.arrow_upward,
                           color: isPositive ? Colors.blue : Colors.red,
                         ),
-                        title: Text(t.note?.isNotEmpty == true ? t.note! : t.type.toUpperCase()),
-                        subtitle: Text('${DateFormat('dd MMM yyyy').format(t.date)} • Tap to edit'),
+                        title: Text(
+                          t.note?.isNotEmpty == true ? t.note! : t.type.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text('${DateFormat('dd MMM yyyy').format(t.date)} • ${s.tapToEdit}'),
                         trailing: Text(
                           '${isPositive ? '+' : '-'}${_formatMoney(t.amount, wCurr)}',
                           style: TextStyle(
@@ -363,7 +480,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _showWalletOptions(Wallet wallet, double currentBalance) {
+  void _showWalletOptions(Wallet wallet, double currentBalance, AppStrings s) {
     showModalBottomSheet(
       context: context,
       builder: (ctx) => SafeArea(
@@ -372,24 +489,24 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             ListTile(
               title: Text(wallet.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text('Current balance: ${_formatMoney(currentBalance, wallet.currencyCode)}'),
+              subtitle: Text(_formatMoney(currentBalance, wallet.currencyCode)),
             ),
             const Divider(height: 1),
             ListTile(
               leading: const Icon(Icons.add_circle_outline, color: Color(0xFF2DB84C)),
-              title: const Text('Add Cash / Top Up Wallet'),
+              title: Text(s.addCashTopUp),
               onTap: () {
                 Navigator.pop(ctx);
-                _showAddCashDialog(wallet);
+                _showAddCashDialog(wallet, s);
               },
             ),
             ListTile(
               leading: const Icon(Icons.delete_outline, color: Colors.red),
-              title: const Text('Remove Wallet', style: TextStyle(color: Colors.red)),
+              title: Text(s.removeWallet, style: const TextStyle(color: Colors.red)),
               onTap: () async {
                 Navigator.pop(ctx);
                 final count = (await database.select(database.wallets).get()).length;
-                if (mounted) _confirmDeleteWallet(wallet, count);
+                if (mounted) _confirmDeleteWallet(wallet, count, s);
               },
             ),
           ],
@@ -398,7 +515,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _showAddCashDialog(Wallet wallet) {
+  void _showAddCashDialog(Wallet wallet, AppStrings s) {
     final amountCtrl = TextEditingController();
     final noteCtrl = TextEditingController(text: 'Cash Top-Up');
     bool recordAsIncome = true;
@@ -407,7 +524,7 @@ class _HomeScreenState extends State<HomeScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: Text('Add Cash to ${wallet.name}'),
+          title: Text('${s.addCashTopUp} (${wallet.name})'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -416,16 +533,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 autofocus: true,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
-                  labelText: 'Amount (${wallet.currencyCode})',
+                  labelText: '${s.amount} (${wallet.currencyCode})',
                   border: const OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: noteCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Note',
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: s.note,
+                  border: const OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 8),
@@ -439,7 +556,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.cancel)),
             FilledButton(
               onPressed: () async {
                 final addAmt = double.tryParse(amountCtrl.text.replaceAll(',', ''));
@@ -471,7 +588,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 setState(() {});
                 widget.onDataChanged();
               },
-              child: const Text('Add Cash'),
+              child: Text(s.save),
             ),
           ],
         ),
@@ -479,7 +596,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _confirmDeleteWallet(Wallet wallet, int totalWallets) {
+  void _confirmDeleteWallet(Wallet wallet, int totalWallets, AppStrings s) {
     if (totalWallets <= 1) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('You must keep at least one wallet.')),
@@ -490,12 +607,12 @@ class _HomeScreenState extends State<HomeScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Remove "${wallet.name}"?'),
+        title: Text('${s.removeWallet}: "${wallet.name}"?'),
         content: const Text(
           'This will permanently delete this wallet along with its transactions, budgets, and recurring rules.',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.cancel)),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Colors.red),
             onPressed: () async {
@@ -512,14 +629,14 @@ class _HomeScreenState extends State<HomeScreen> {
               setState(() {});
               widget.onDataChanged();
             },
-            child: const Text('Delete'),
+            child: Text(s.delete),
           ),
         ],
       ),
     );
   }
 
-  void _showAddWalletDialog() {
+  void _showAddWalletDialog(AppStrings s) {
     final nameCtrl = TextEditingController();
     final balCtrl = TextEditingController(text: '0');
     String currency = _baseCurrency;
@@ -527,26 +644,26 @@ class _HomeScreenState extends State<HomeScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('New Wallet'),
+        title: Text(s.newWallet),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Wallet Name')),
+            TextField(controller: nameCtrl, decoration: InputDecoration(labelText: s.walletName)),
             TextField(
               controller: balCtrl,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Initial Balance'),
+              decoration: InputDecoration(labelText: s.initialBalance),
             ),
             DropdownButtonFormField<String>(
               initialValue: currency,
               items: _supportedCurrencies.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
               onChanged: (val) => currency = val ?? _baseCurrency,
-              decoration: const InputDecoration(labelText: 'Currency'),
+              decoration: InputDecoration(labelText: s.currency),
             ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.cancel)),
           FilledButton(
             onPressed: () async {
               if (nameCtrl.text.trim().isEmpty) return;
@@ -562,7 +679,7 @@ class _HomeScreenState extends State<HomeScreen> {
               setState(() {});
               widget.onDataChanged();
             },
-            child: const Text('Save'),
+            child: Text(s.save),
           ),
         ],
       ),
